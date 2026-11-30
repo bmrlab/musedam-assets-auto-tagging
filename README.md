@@ -5,11 +5,31 @@
 | 环境                   | 文件                   | 选择方式                                                                                 |
 | ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------- |
 | 统一测试平台           | `Dockerfile`           | 平台默认构建入口；沿用测试侧内部基础镜像、Apollo 启动和 8080 端口                        |
-| SaaS 生产 / 私有化 Web | `Dockerfile.prod`      | GitHub Actions 的 build-app 或手动构建通过 `-f Dockerfile.prod` 指定；保留原生产镜像配置 |
+| SaaS 生产 / 私有化 Web | `Dockerfile.prod`      | GitHub Actions 的 build-app 或手动构建通过 `-f Dockerfile.prod` 指定；启动时先迁移，再启动 Next.js |
 | 数据库迁移             | `Dockerfile.job`       | 继续显式指定该文件                                                                       |
 | 独立调度器             | `Dockerfile.scheduler` | 继续显式指定该文件                                                                       |
 
 生产手动构建命令为 `docker build -f Dockerfile.prod -t <image>:<version> .`；构建参数仍按部署指南提供。文件名区分大小写，根目录构建上下文仍为 `.`。两份 Web Dockerfile 都应随代码同步至两个远端，不按远端名称切换或覆盖文件。GitHub Actions 仍只在 `v*` tag 推送时执行原有发布链路。
+
+## 上线自动迁移与验收
+
+`Dockerfile.prod` 的 ENTRYPOINT 执行 `scripts/deploy/docker-entrypoint.sh`：先运行 `prisma migrate deploy --schema prisma/schema.prisma`，成功后才执行启动命令，失败则退出。CLI 从应用锁文件中单独打包到 `/opt/prisma`，无需启动时下载，也不需要把全部构建依赖放入生产镜像。须注入目标环境的 `DATABASE_URL`，账号具有迁移所需 DDL 权限，数据库支持现有 pgvector 迁移。已应用迁移不会重复执行；迁移锁竞争失败交由容器重启后重试，长迁移须为 startup probe 留足时间。
+
+推送 `v*` tag 后，GitHub Actions 在国内、海外依次检查入口未被 Deployment `command` 覆盖、更新镜像、等待最多 10 分钟完成 rollout、确认新镜像全部副本就绪，再在容器内运行 `scripts/deploy/verify-migrations.mjs`。该脚本在只读事务内检查镜像包含的所有迁移已完成且没有未处理的失败迁移。任一步失败则发布失败，国内失败时停止海外发布；成功结果写入 Actions Summary，迁移详情见步骤日志，不输出连接凭据或环境变量。发布凭据 `KUBE_CONFIG_MUSE_CLUSTER` 须具备原有 Deployment 更新权限，以及读取／观察 Deployment、列出／读取 Pod、调用 `pods/exec` 的权限。
+
+只覆盖 args／CMD 仍会执行迁移；覆盖 command／ENTRYPOINT 会绕过迁移，SaaS 发布流程对此拒绝放行。独立的 `Dockerfile.job` 保留用于首次安装、维护窗口及手工恢复。首次私有化或长期未升级的环境，继续按 [私有化部署指南](docs/private-deployment.md#3-迁移) 备份、演练；历史向量迁移不能仅凭启动成功判断数据重建影响。统一测试平台的 `Dockerfile`／Apollo 入口沿用原配置。
+
+工程验证可使用新建的本地 PostgreSQL 实例（不读取业务数据库连接）：
+
+```bash
+migration_test_runtime=$(mktemp -d)
+node scripts/prepare-migration-runtime.mjs "$migration_test_runtime"
+pnpm --dir "$migration_test_runtime" install --offline --frozen-lockfile
+MIGRATION_TEST_PG_BIN=/path/to/postgresql/bin MIGRATION_TEST_PRISMA_RUNTIME="$migration_test_runtime" \
+  pnpm exec vitest run __test__/deployment-entrypoint.test.ts __test__/deployment-verification.test.ts __test__/deployment-migration.postgres.test.ts --maxWorkers=1
+```
+
+上述数据库用例使用小型测试迁移验证真实 CLI、数据保留、重复执行、失败阻断及只读验收，不替代全部 pgvector 历史迁移在生产数据副本上的演练。未提供两个测试变量时只跳过数据库用例。
 
 ## 图像模式与普通标签
 

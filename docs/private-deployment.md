@@ -6,7 +6,7 @@
 
 ## 1. 镜像
 
-- 应用镜像：`Dockerfile.prod`（standalone Next.js 输出，`CMD node server.js`，监听 `PORT`，默认 `3000`）
+- 应用镜像：`Dockerfile.prod`（standalone Next.js 输出；ENTRYPOINT 先执行数据库迁移，成功后启动 `node server.js`，监听 `PORT`，默认 `3000`）
 - 构建参数：`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`（必须在 `docker build` 时传入，私有部署要重新生成，不要沿用 SaaS 环境的值）
 - `Dockerfile.job` 仅用于预下载/校验 Prisma 引擎二进制，不包含应用代码，不能直接拿来跑队列处理器。
 
@@ -58,7 +58,9 @@
 
 ## 3. 迁移
 
-应用 standalone 镜像不包含 Prisma CLI。使用 `Dockerfile.job` 构建固定 Prisma 版本的迁移镜像，并在发布 Web 前以 ACK Job 运行：
+应用镜像已包含从应用锁文件单独打包的 Prisma CLI 和迁移文件，每次启动先执行 `prisma migrate deploy`；成功后启动 Web，失败则退出。常规升级无需另外手动执行 migrate；覆盖 command／ENTRYPOINT 时须自行负责迁移。迁移账号须有 DDL 权限，数据库须按现有迁移准备 pgvector，并为较长迁移配置 startup probe。
+
+首次安装、维护窗口或长期未升级的环境，仍建议使用 `Dockerfile.job` 构建固定 Prisma 版本的迁移镜像，在发布 Web 前以 ACK Job 运行并单独验收：
 
 ```bash
 docker build -f Dockerfile.job -t <acr>/musedam-auto-tagging-migration:<version> .

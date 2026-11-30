@@ -78,6 +78,9 @@ jobs:
     needs: build-job
 
     steps:
+      - name: Checkout release verification scripts
+        uses: actions/checkout@v7.0.1
+
       - name: Get version from tag
         id: get_version
         run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
@@ -128,19 +131,36 @@ jobs:
           docker tag ghcr.io/bmrlab/musedam-auto-tagging:latest-job musecr.azurecr.cn/muse/musedam-auto-tagging:latest-job
           docker push musecr.azurecr.cn/muse/musedam-auto-tagging:latest-job
 
-      - name: Setup Kubernetes Config And Update Deployment
+      - name: Setup Kubernetes Config
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG_MUSE_CLUSTER }}
         run: |
-          mkdir -p $HOME/.kube
-          echo "${{ secrets.KUBE_CONFIG_MUSE_CLUSTER }}" > $HOME/.kube/config
-          chmod 600 $HOME/.kube/config
-          export KUBECONFIG=$HOME/.kube/config
+          printf '%s' "$KUBE_CONFIG" > "$RUNNER_TEMP/workflow-kubeconfig"
+          chmod 600 "$RUNNER_TEMP/workflow-kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/workflow-kubeconfig" >> "$GITHUB_ENV"
 
-          # Update deployment in China region
-          kubectl config use-context muse-aws-cn-prod
-          kubectl set image deployment/musedam-auto-tagging musedam-auto-tagging=musecr.azurecr.cn/muse/musedam-auto-tagging:${{ env.VERSION }} --namespace musedam
-          kubectl rollout status deployment/musedam-auto-tagging --namespace musedam --timeout=300s
+      - name: Deploy and verify China region
+        timeout-minutes: 15
+        shell: bash
+        env:
+          RELEASE_IMAGE: musecr.azurecr.cn/muse/musedam-auto-tagging:${{ env.VERSION }}
+        run: |
+          kubectl --context muse-aws-cn-prod -n musedam get deployment/musedam-auto-tagging -o json | node scripts/deploy/verify-deployment.mjs
+          kubectl --context muse-aws-cn-prod -n musedam set image deployment/musedam-auto-tagging "musedam-auto-tagging=$RELEASE_IMAGE"
+          kubectl --context muse-aws-cn-prod -n musedam rollout status deployment/musedam-auto-tagging --timeout=10m
+          kubectl --context muse-aws-cn-prod -n musedam get deployment/musedam-auto-tagging -o json | node scripts/deploy/verify-deployment.mjs "$RELEASE_IMAGE"
+          kubectl --context muse-aws-cn-prod -n musedam exec deployment/musedam-auto-tagging -c musedam-auto-tagging -- node scripts/deploy/verify-migrations.mjs
+          echo "China: rollout and database migration verification passed." >> "$GITHUB_STEP_SUMMARY"
 
-          # Update deployment in US region
-          kubectl config use-context muse-aws-us-prod
-          kubectl set image deployment/musedam-auto-tagging musedam-auto-tagging=musecr.azurecr.cn/muse/musedam-auto-tagging:${{ env.VERSION }} --namespace musedam
-          kubectl rollout status deployment/musedam-auto-tagging --namespace musedam --timeout=300s
+      - name: Deploy and verify US region
+        timeout-minutes: 15
+        shell: bash
+        env:
+          RELEASE_IMAGE: musecr.azurecr.cn/muse/musedam-auto-tagging:${{ env.VERSION }}
+        run: |
+          kubectl --context muse-aws-us-prod -n musedam get deployment/musedam-auto-tagging -o json | node scripts/deploy/verify-deployment.mjs
+          kubectl --context muse-aws-us-prod -n musedam set image deployment/musedam-auto-tagging "musedam-auto-tagging=$RELEASE_IMAGE"
+          kubectl --context muse-aws-us-prod -n musedam rollout status deployment/musedam-auto-tagging --timeout=10m
+          kubectl --context muse-aws-us-prod -n musedam get deployment/musedam-auto-tagging -o json | node scripts/deploy/verify-deployment.mjs "$RELEASE_IMAGE"
+          kubectl --context muse-aws-us-prod -n musedam exec deployment/musedam-auto-tagging -c musedam-auto-tagging -- node scripts/deploy/verify-migrations.mjs
+          echo "US: rollout and database migration verification passed." >> "$GITHUB_STEP_SUMMARY"

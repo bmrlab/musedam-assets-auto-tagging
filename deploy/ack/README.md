@@ -26,6 +26,10 @@ Push all three images to the customer ACR and replace their names in the manifes
 6. Adapt and apply `ingress.example.yaml` to the ingress controller installed in the customer
    ACK cluster.
 
+`Dockerfile.prod` also applies pending migrations before starting Web and exits on failure.
+Keep the explicit Job for initial installations and maintenance-window upgrades; a successful
+Job makes the Web startup migration check a no-op. Overriding the image ENTRYPOINT bypasses it.
+
 The Web deployment intentionally has one replica in phase 1. The current queue concurrency
 guard is process-local; do not scale Web horizontally before the worker/concurrency refactor.
 
