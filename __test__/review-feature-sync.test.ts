@@ -378,6 +378,25 @@ beforeEach(() => {
 });
 
 describe("review feature synchronization", () => {
+  it.each(["pending", "approved", "rejected"] as const)("keeps metadata-only assets in the unified %s list without tag batches", async status => {
+    audits = [];
+    const metadataReview = {
+      id: 91, teamId: 7, assetObjectId: 42, queueItemId: 1, status,
+      prediction: { fieldId: "field-1", checked: false, labels: [], score: 90, effective: true },
+    };
+    mocks.prisma.assetObject.findMany.mockResolvedValue([
+      { id: 42, slug: "a/42", extra: assetExtra, taggingAuditItems: [], metadataAuditItems: [metadataReview] },
+    ]);
+    const response = await fetchAssetsWithAuditItems(1, 10, status);
+    expect(response).toMatchObject({ success: true, data: {
+      total: 1, totalPages: 1, nextWindowOffset: null,
+      assets: [{ assetObject: { id: 42 }, batch: [], metadataReviews: [{ id: 91, status, prediction: { checked: false } }] }],
+    } });
+    expect(mocks.prisma.assetObject.findMany.mock.calls[0][0].include.metadataAuditItems.where.status).toBe(status);
+    expect(mocks.bind).not.toHaveBeenCalled();
+    expect(mocks.setTags).not.toHaveBeenCalled();
+  });
+
   it("reviews features again when the same queue starts a later execution", async () => {
     queue.extra = { featureReview: { scoped: true, runStartedAt: null, reviewedAt: new Date().toISOString(), result: {} } };
     Object.assign(queue, { startsAt: new Date() });

@@ -9,6 +9,7 @@ import {
 } from "@/lib/tagging-credit";
 import { assertTeamTaggingAuthorization } from "@/musedam/apiKey";
 import { fetchAssetCreditInputs } from "@/musedam/asset-credit-quote";
+import { hasEnabledTaggingOutput } from "@/musedam/metadata";
 import { MuseDAMID } from "@/musedam/types";
 import prisma from "@/prisma/prisma";
 import { NextRequest, NextResponse } from "next/server";
@@ -65,7 +66,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const unitCreditCost = settings.isTaggingEnabled
+    // Use the same output eligibility as enqueue: metadata can run without tags.
+    let outputEnabled: boolean;
+    try {
+      outputEnabled = await hasEnabledTaggingOutput(team, settings);
+    } catch {
+      return NextResponse.json(
+        { success: false, error: "Tagging configuration unavailable; credit was not quoted" },
+        { status: 502 },
+      );
+    }
+    const unitCreditCost = outputEnabled
       ? getTaggingCreditCost(settings.featureImageMode)
       : 0;
     let creditCost = unitCreditCost;
@@ -87,7 +98,7 @@ export async function POST(request: NextRequest) {
           }
           creditCost = assets.reduce(
             (sum, asset) =>
-              sum + (settings.isTaggingEnabled ? getTaggingCreditQuote(getAssetFeatureImageMode(settings, asset), asset).creditCost : 0),
+              sum + (outputEnabled ? getTaggingCreditQuote(getAssetFeatureImageMode(settings, asset), asset).creditCost : 0),
             0,
           );
         } catch {
@@ -109,7 +120,7 @@ export async function POST(request: NextRequest) {
         featureVideoImageMode: settings.featureVideoImageMode === true,
         creditCost,
         unitCreditCost,
-        videoUnitCreditCost: settings.isTaggingEnabled ? getTaggingCreditCost(settings.featureVideoImageMode === true) : 0,
+        videoUnitCreditCost: outputEnabled ? getTaggingCreditCost(settings.featureVideoImageMode === true) : 0,
         creditPricingVersion: TAGGING_CREDIT_PRICING_VERSION,
       },
     });

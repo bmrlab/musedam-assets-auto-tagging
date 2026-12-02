@@ -463,7 +463,7 @@ AI 打标设置的「AI 识别设置」下提供图片、视频独立的「图�
 
 图片关闭图像模式每个素材 1 点、开启 2 点。视频关闭图像模式每个素材固定 1 点，与时长无关，计费帧数记为 1；开启时按提交时的时长每 2 秒计 1 个计费帧，向上取整、最少 1 帧、最多 8 帧，每帧 2 点，最多 16 点；时长未知或无效按 1 帧。计费帧是固定报价单位，不是实际采样/去重帧数；空白去重、缩略图回退和重试不重新定价。任务 extra 保存 `creditPricingVersion`、`creditFrameCount`、`creditDurationMs`、`creditCost`；已有任务沿用原快照和重复请求不扣点规则，不追溯补扣。
 
-只读 `POST /api/tagging/credit-quote` 支持 `{ teamId, assetIds?: [...] }`，每次最多 100 个 ID。提供素材时读取 MuseDAM 元数据、不写素材或入队，返回去重后的总 `creditCost`、图片基础单价 `unitCreditCost`、视频基础单价 `videoUnitCreditCost`（关闭时每素材 1 点，开启时每帧 2 点；停用或暂停时为 0）及 `creditPricingVersion: "video-duration-v2"`；不提供素材时 `creditCost` 仍是图片基础单价。素材缺失或元数据查询失败返回 502，不按图片价猜测报价；素材存在但时长缺失按 1 帧。应用范围外仍可能计入预估，实际不入队时返回 0。主仓 material 批量询价分批传素材 ID 并汇总总价，扣点接受单任务 0–16 点。**先发布兼容新规则的主仓 material，再发布自动打标服务和 worker**，避免旧主仓拒绝高于 2 点的价格；无需 SQL、Prisma migration 或 api/common 私服发布。
+只读 `POST /api/tagging/credit-quote` 支持 `{ teamId, assetIds?: [...] }`，每次最多 100 个 ID。提供素材时读取 MuseDAM 元数据、不写素材或入队，返回去重后的总 `creditCost`、图片基础单价 `unitCreditCost`、视频基础单价 `videoUnitCreditCost`（关闭时每素材 1 点，开启时每帧 2 点；标签和元数据两类输出均未启用时为 0，管理员暂停返回 HTTP 409）及 `creditPricingVersion: "video-duration-v2"`；不提供素材时 `creditCost` 仍是图片基础单价。仅开启元数据自动填写也复用入队的启用条件与计费规则，不再返回零价；元数据能力查询失败返回 502。素材缺失或元数据查询失败返回 502，不按图片价猜测报价；素材存在但时长缺失按 1 帧。应用范围外仍可能计入预估，实际不入队时返回 0。主仓 material 批量询价分批传素材 ID 并汇总总价，扣点接受单任务 0–16 点。**先发布兼容新规则的主仓 material，再发布自动打标服务和 worker**，避免旧主仓拒绝高于 2 点的价格；无需 SQL、Prisma migration 或 api/common 私服发布。
 
 历史待审核特征使用保存的模型分数按当前团队门槛重新筛选，无需重新调用模型；已审核记录继续保留原快照。
 

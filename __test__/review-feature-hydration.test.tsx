@@ -1,4 +1,5 @@
-import { reviewScopedAssetsAction } from "@/app/(tagging)/tagging/review/actions";
+import { approveAuditItemsAction, reviewScopedAssetsAction } from "@/app/(tagging)/tagging/review/actions";
+import { reviewMetadata } from "@/app/(tagging)/tagging/review/metadata-actions";
 import { ReviewItem } from "@/app/(tagging)/tagging/review/ReviewItem";
 import { setFeatureToggleValue } from "@/hooks/use-feature-library";
 import { FEATURE_LIBRARY_TOGGLE_NAMES } from "@/lib/feature-library";
@@ -172,6 +173,29 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("review feature visibility during settings hydration", () => {
+  it.each([true, false])("shows and approves metadata without any tag or feature batch (capability %s)", async metadataAvailable => {
+    const data = props();
+    data.batch = [];
+    data.metadataReviews = [{
+      id: 91,
+      status: "pending",
+      prediction: {
+        fieldId: "field-1", expectedFieldVersion: 1, fieldName: "Has people",
+        checked: false, labels: [], confidence: 0.9, score: 90, effective: true, sources: [],
+      },
+    }];
+    const onSuccess = vi.fn();
+    vi.mocked(reviewMetadata).mockClear();
+    vi.mocked(approveAuditItemsAction).mockClear();
+    for (const name of FEATURE_LIBRARY_TOGGLE_NAMES) localStorage.setItem(name, "off");
+    render(<ReviewItem {...data} metadataAvailable={metadataAvailable} onSuccess={onSuccess} />);
+    expect(screen.getByText("Has people：unchecked")).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "add" })); });
+    expect(reviewMetadata).toHaveBeenCalledWith([91], "approve");
+    expect(approveAuditItemsAction).not.toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledOnce();
+  });
+
   it("places each manual picker and selection in its own result section", () => {
     const data = props();
     data.manualTags = [{ id: 99, tagPath: ["Manual tag"] }];

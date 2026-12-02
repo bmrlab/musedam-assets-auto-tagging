@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   findConfig: vi.fn(),
   settings: vi.fn(),
   assets: vi.fn(),
+  outputEnabled: vi.fn(),
 }));
 vi.mock("@/app/(tagging)/application-scope", async (importOriginal) => ({ ...await importOriginal<typeof import("@/app/(tagging)/application-scope")>(), buildAllowedFolderIdSet: mocks.scope }));
 vi.mock("server-only", () => ({}));
@@ -18,6 +19,7 @@ vi.mock("@/prisma/prisma", () => ({
 }));
 vi.mock("@/app/(tagging)/tagging/settings/lib", () => ({ getTaggingSettings: mocks.settings }));
 vi.mock("@/musedam/asset-credit-quote", () => ({ fetchAssetCreditInputs: mocks.assets }));
+vi.mock("@/musedam/metadata", () => ({ hasEnabledTaggingOutput: mocks.outputEnabled }));
 
 import { POST } from "@/app/(tagging)/api/tagging/credit-quote/route";
 
@@ -37,6 +39,9 @@ beforeEach(() => {
   vi.stubEnv("MUSEDAM_API_BASE_URL", "https://open.example.test");
   mocks.findTeam.mockResolvedValue({ id: 42, slug: "t/158057" });
   mocks.findConfig.mockResolvedValue(null);
+  mocks.outputEnabled.mockImplementation(async (_team, settings) =>
+    settings.isTaggingEnabled || settings.isMetadataEnabled === true,
+  );
   mocks.settings.mockResolvedValue({
     isTaggingEnabled: true,
     isMetadataEnabled: false,
@@ -165,10 +170,36 @@ it("quotes only filed assets in the selected folders, including any matching par
   ]);
   expect((await (await POST(scopeRequest())).json()).data).toMatchObject({ creditCost: 1, eligibleAssetIds: ["1"], excludedCount: 2 });
 });
-it("still reports scope for metadata-only teams with a zero quote", async () => {
+it("charges scoped metadata-only tasks even when ordinary tagging is disabled", async () => {
   mocks.settings.mockResolvedValue({ isTaggingEnabled: false, isMetadataEnabled: true });
   mocks.assets.mockResolvedValue([{ id: "1", parentIds: ["10"] }, { id: "2", parentIds: [] }, { id: "3", parentIds: [] }]);
-  expect((await (await POST(scopeRequest())).json()).data).toMatchObject({ creditCost: 0, eligibleAssetIds: ["1"], excludedCount: 2 });
+  expect((await (await POST(scopeRequest())).json()).data).toMatchObject({ creditCost: 1, unitCreditCost: 1, videoUnitCreditCost: 1, eligibleAssetIds: ["1"], excludedCount: 2 });
+});
+
+it.each([[false, false], [false, true], [true, false], [true, true]])(
+  "quotes metadata-only mixed media with enqueue pricing (image %s, video %s)",
+  async (imageMode, videoMode) => {
+    mocks.settings.mockResolvedValue({ isTaggingEnabled: false, isMetadataEnabled: true, featureImageMode: imageMode, featureVideoImageMode: videoMode });
+    mocks.assets.mockResolvedValue([{ extra: { extension: "jpg" } }, { extra: { extension: "mp4", duration: 5000 } }]);
+    const body = await (await POST(request(["1", "2"]))).json();
+    expect(body.data).toMatchObject({ creditCost: (imageMode ? 2 : 1) + (videoMode ? 6 : 1), unitCreditCost: imageMode ? 2 : 1, videoUnitCreditCost: videoMode ? 2 : 1 });
+    expect(mocks.outputEnabled).toHaveBeenCalledWith(expect.objectContaining({ id: 42 }), expect.objectContaining({ isTaggingEnabled: false, isMetadataEnabled: true }));
+  },
+);
+
+it("does not quote disabled metadata capability as a paid task", async () => {
+  mocks.settings.mockResolvedValue({ isTaggingEnabled: false, isMetadataEnabled: true });
+  mocks.outputEnabled.mockResolvedValue(false);
+  expect((await (await POST(request(["1"]))).json()).data.creditCost).toBe(0);
+  expect(mocks.assets).not.toHaveBeenCalled();
+});
+
+it("fails quotation when metadata capability cannot be verified", async () => {
+  mocks.outputEnabled.mockRejectedValue(new Error("metadata context unavailable"));
+  const response = await POST(request(["1"]));
+  expect(response.status).toBe(502);
+  expect((await response.json()).success).toBe(false);
+  expect(mocks.assets).not.toHaveBeenCalled();
 });
 it("rejects scope quotation if parent metadata is unavailable", async () => {
   mocks.assets.mockResolvedValue([{ id: "1", extra: { extension: "jpg" } }]);
