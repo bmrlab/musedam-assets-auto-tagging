@@ -649,6 +649,7 @@
       "batchApprovePartialSuccess": "สำเร็จบางส่วน {successCount} สำเร็จ",
       "batchFailedCount": ", {failedCount} ล้มเหลว",
       "batchDeletedCount": ", {deletedCount} ทรัพยากรถูกลบแล้ว",
+      "batchAssetsDeleted": "{deletedCount} ทรัพยากรถูกลบแล้ว",
       "selectedItemsCount": "เลือก {count} / {total} รายการ",
       "batchRejectSuccess": "ลบบันทึกการติดแท็ก AI แบบกลุ่มสำเร็จ",
       "batchRejectFailed": "ไม่สามารถลบบันทึกการติดแท็ก AI แบบกลุ่มได้",
@@ -657,7 +658,9 @@
       "goToTaggingManagement": "ไปที่การจัดการการติดแท็ก AI",
       "pageInputPlaceholder": "ใส่หมายเลขหน้า กด Enter เพื่อข้าม",
       "itemsPerPage": "{count} รายการ/หน้า",
-      "itemsUnit": "รายการ"
+      "itemsUnit": "รายการ",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} รายการถูกสมาชิกคนอื่นนำไปใช้แล้ว"
     },
     "Access": {
       "roleAndPermissions": "บทบาทและสิทธิ์",

@@ -1,3 +1,5 @@
+import type { Prisma } from "@/prisma/client";
+
 /** Provenance is recorded only after a review has been applied successfully. */
 export type ReviewTagSource = "existing" | "ai" | "manual" | "unknown";
 type TagReviewSnapshot = {
@@ -51,4 +53,34 @@ export function getReviewTagSources(extras: unknown[]): Map<string, ReviewTagSou
     }
   }
   return sources;
+}
+
+export type ReviewAppliedBy = { userId: number; name: string; appliedAt: string };
+
+export function readAppliedBy(extra: unknown): ReviewAppliedBy | null {
+  const value = (extra as { appliedBy?: Partial<ReviewAppliedBy> } | null)?.appliedBy;
+  if (!value || typeof value.userId !== "number" || typeof value.name !== "string") return null;
+  const name = value.name.trim();
+  if (!name) return null;
+  return {
+    userId: value.userId,
+    name,
+    appliedAt: typeof value.appliedAt === "string" ? value.appliedAt : "",
+  };
+}
+
+/** Keep the first person who applied this review. Later passes do not overwrite them. */
+export function mergeAppliedBy(
+  extra: unknown,
+  actor: { userId: number; name: string },
+): Prisma.JsonObject {
+  const current: Prisma.JsonObject =
+    extra && typeof extra === "object" && !Array.isArray(extra)
+      ? { ...(extra as Prisma.JsonObject) }
+      : {};
+  if (readAppliedBy(current)) return current;
+  return {
+    ...current,
+    appliedBy: { userId: actor.userId, name: actor.name, appliedAt: new Date().toISOString() },
+  };
 }

@@ -237,6 +237,7 @@
       "batchApprovePartialSuccess": "Éxito parcial, {successCount} correctos",
       "batchApproveSuccess": "Lote agregado a las etiquetas de activos correctamente",
       "batchDeletedCount": ", se han eliminado {deletedCount} recursos",
+      "batchAssetsDeleted": "se han eliminado {deletedCount} recursos",
       "batchFailedCount": ", {failedCount} fallidos",
       "batchRejectConfirmDescription": "¿Confirmar la eliminación del registro de etiquetado AI de {assetNum} activos? Esta operación no se puede recuperar, proceda con precaución.",
       "batchRejectFailed": "Error al eliminar registros de etiquetado AI por lotes",
@@ -286,7 +287,9 @@
       "today": "Hoy",
       "tooltipAdd": "Agregar",
       "tooltipRemove": "Eliminar",
-      "totalItems": "Total {total} elementos"
+      "totalItems": "Total {total} elementos",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} ya aplicados por otro miembro"
     },
     "Settings": {
       "AIRecognition": {

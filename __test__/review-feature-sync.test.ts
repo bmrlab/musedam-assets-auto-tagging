@@ -25,7 +25,9 @@ const mocks = vi.hoisted(() => ({
     assetTag: { findMany: vi.fn() },
     assetObject: { findMany: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
     taggingAuditItem: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    metadataAuditItem: { updateMany: vi.fn() },
     taggingQueueItem: { update: vi.fn() },
+    user: { findUnique: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   },
@@ -38,8 +40,8 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/tagging/feature-threshold-settings", () => ({ getFeatureThresholds: async () => ({ brand: 75, product: 80, ip: 80, person: 60 }) }));
 vi.mock("@/prisma/prisma", () => ({ default: mocks.prisma }));
 vi.mock("@/app/(auth)/withAuth", () => ({
-  withAuth: (fn: (args: { team: { id: number; slug: string } }) => unknown) =>
-    fn({ team: { id: 7, slug: "t/7" } }),
+  withAuth: (fn: (args: { user: { id: number; slug: string; isAdmin: boolean }; team: { id: number; slug: string } }) => unknown) =>
+    fn({ user: { id: 7, slug: "u/7", isAdmin: false }, team: { id: 7, slug: "t/7" } }),
 }));
 vi.mock("@/lib/feature-library-server", () => ({
   getServerFeatureLibraryFeatures: async () => ({
@@ -354,6 +356,7 @@ beforeEach(() => {
       : query.sql.includes("COUNT(DISTINCT") ? [{ count: BigInt(1) }] : [{ assetObjectId: 42 }],
   );
   mocks.prisma.team.findUniqueOrThrow.mockResolvedValue({ id: 7, slug: "t/7" });
+  mocks.prisma.user.findUnique.mockResolvedValue({ name: "当前用户", slug: "u/7" });
   mocks.prisma.taggingAuditItem.findMany.mockImplementation(async (args) =>
     args.distinct ? [{ assetObjectId: 42 }] : audits,
   );
@@ -883,14 +886,67 @@ describe("review feature synchronization", () => {
     expect(mocks.prisma.taggingAuditItem.updateMany).not.toHaveBeenCalled();
   });
 
-  it("counts unavailable batch assets as failures without rejecting reviews", async () => {
+  it("marks assets missing from the open API as deleted and drops them from pending review", async () => {
     mocks.request.mockResolvedValueOnce([]);
     const response = await batchApproveAuditItemsAction(batchInput());
-    expect(response).toMatchObject({ success: true, data: { deletedCount: 0, failedCount: 1 } });
-    expect(mocks.prisma.assetObject.update).not.toHaveBeenCalled();
-    expect(mocks.prisma.taggingAuditItem.updateMany).not.toHaveBeenCalled();
+    expect(response).toMatchObject({ success: true, data: { deletedCount: 1, failedCount: 0 } });
+    expect(mocks.prisma.taggingAuditItem.updateMany).toHaveBeenCalledWith({
+      where: { teamId: 7, assetObjectId: { in: [42] }, status: "pending" },
+      data: { status: "rejected" },
+    });
+    expect(mocks.prisma.metadataAuditItem.updateMany).toHaveBeenCalledWith({
+      where: { teamId: 7, assetObjectId: { in: [42] }, status: "pending" },
+      data: { status: "rejected" },
+    });
+    expect(mocks.prisma.assetObject.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { extra: expect.objectContaining({ reviewAssetDeleted: true }) },
+      }),
+    );
     expect(mocks.setTags).not.toHaveBeenCalled();
     expect(mocks.bind).not.toHaveBeenCalled();
+  });
+
+  it("counts a batch asset with nothing left to review as success and closes pending items", async () => {
+    mocks.prisma.taggingAuditItem.findMany.mockResolvedValueOnce([]);
+    const response = await batchApproveAuditItemsAction(batchInput());
+    expect(response).toMatchObject({ success: true, data: { deletedCount: 0, failedCount: 0, changedCount: 0, handledCount: 0 } });
+    expect(mocks.prisma.taggingAuditItem.updateMany).toHaveBeenCalledWith({
+      where: { teamId: 7, assetObjectId: { in: [42] }, status: "pending" },
+      data: { status: "approved" },
+    });
+    expect(mocks.setTags).not.toHaveBeenCalled();
+    expect(mocks.prisma.assetObject.update).not.toHaveBeenCalled();
+  });
+
+  it("reports assets already applied by another member", async () => {
+    mocks.prisma.taggingAuditItem.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          assetObjectId: 42,
+          status: "approved",
+          queueItem: { extra: { appliedBy: { userId: 99, name: "其他成员", appliedAt: "2026-12-08T00:00:00.000Z" } } },
+        },
+      ]);
+    const response = await batchApproveAuditItemsAction(batchInput());
+    expect(response).toMatchObject({ success: true, data: { handledCount: 1, failedCount: 0, deletedCount: 0 } });
+    expect(mocks.setTags).not.toHaveBeenCalled();
+  });
+
+  it("records the applying user on the review without replacing an earlier one", async () => {
+    const response = await batchApproveAuditItemsAction(batchInput());
+    expect(response.success).toBe(true);
+    expect(mocks.prisma.taggingQueueItem.update.mock.calls[0][0].data.extra.appliedBy).toMatchObject({
+      userId: 7,
+      name: "当前用户",
+    });
+    queue.extra = { appliedBy: { userId: 3, name: "先处理的人", appliedAt: "2026-12-01T00:00:00.000Z" } };
+    await batchApproveAuditItemsAction(batchInput());
+    expect(mocks.prisma.taggingQueueItem.update.mock.calls.at(-1)[0].data.extra.appliedBy).toMatchObject({
+      userId: 3,
+      name: "先处理的人",
+    });
   });
 
   it.each([undefined, "rejected"] as const)(

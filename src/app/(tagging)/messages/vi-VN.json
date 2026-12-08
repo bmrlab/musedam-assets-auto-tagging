@@ -903,6 +903,7 @@
       "batchApprovePartialSuccess": "Một phần thành công, trong đó {successCount} mục thành công",
       "batchFailedCount": ", {failedCount} mục thất bại",
       "batchDeletedCount": ", {deletedCount} tài sản đã bị xóa",
+      "batchAssetsDeleted": "{deletedCount} tài sản đã bị xóa",
       "selectedItemsCount": "Đã chọn {count}/{total} mục",
       "batchRejectSuccess": "Xóa hàng loạt bản ghi gắn thẻ AI thành công",
       "batchRejectFailed": "Xóa hàng loạt bản ghi gắn thẻ AI thất bại",
@@ -911,7 +912,9 @@
       "goToTaggingManagement": "Tới quản lý gắn thẻ AI",
       "pageInputPlaceholder": "Nhập số trang và nhấn Enter để chuyển",
       "itemsPerPage": "{count} mục/trang",
-      "itemsUnit": "mục"
+      "itemsUnit": "mục",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} đã được thành viên khác áp dụng"
     },
     "Access": {
       "roleAndPermissions": "Vai trò và quyền hạn",

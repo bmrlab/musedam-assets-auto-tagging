@@ -237,6 +237,7 @@
       "batchApprovePartialSuccess": "일부가 추가되었습니다. 그 중 {successCount}개가 성공했습니다.",
       "batchApproveSuccess": "素材 태그에 일괄 추가되었습니다",
       "batchDeletedCount": ", {deletedCount}개의 자료가 삭제되었습니다",
+      "batchAssetsDeleted": "{deletedCount}개의 자료가 삭제되었습니다",
       "batchFailedCount": ", 실패 {failedCount}개",
       "batchRejectConfirmDescription": "{assetNum}개의 자료 AI 태깅 기록을 삭제하시겠습니까? 이 작업은 복구할 수 없으므로 주의해 주세요.",
       "batchRejectFailed": "AI 태깅 기록 일괄 삭제 실패",
@@ -286,7 +287,9 @@
       "today": "오늘",
       "tooltipAdd": "추가",
       "tooltipRemove": "제거",
-      "totalItems": "총 {total} 항목"
+      "totalItems": "총 {total} 항목",
+      "reviewAppliedBy": "처리자 {name}",
+      "batchAppliedByOthers": ", 그중 {count}개는 다른 멤버가 적용함"
     },
     "Settings": {
       "AIRecognition": {

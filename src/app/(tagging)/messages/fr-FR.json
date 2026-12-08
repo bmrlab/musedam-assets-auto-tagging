@@ -649,6 +649,7 @@
       "batchApprovePartialSuccess": "Succès partiel, {successCount} réussi",
       "batchFailedCount": ", {failedCount} échoué",
       "batchDeletedCount": ", {deletedCount} ressources ont été supprimées",
+      "batchAssetsDeleted": "{deletedCount} ressources ont été supprimées",
       "selectedItemsCount": "Sélectionné {count} / {total} éléments",
       "batchRejectSuccess": "Suppression par lot des enregistrements d'étiquetage IA réussie",
       "batchRejectFailed": "Échec de la suppression par lot des enregistrements d'étiquetage IA",
@@ -657,7 +658,9 @@
       "goToTaggingManagement": "Aller à la gestion d'étiquetage IA",
       "pageInputPlaceholder": "Entrez le numéro de page, appuyez sur Entrée pour sauter",
       "itemsPerPage": "{count} éléments/page",
-      "itemsUnit": "éléments"
+      "itemsUnit": "éléments",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} déjà appliqués par un autre membre"
     },
     "Access": {
       "roleAndPermissions": "Rôle et permissions",

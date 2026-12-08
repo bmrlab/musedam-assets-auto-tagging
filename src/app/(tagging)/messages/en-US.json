@@ -987,6 +987,7 @@
       "batchApprovePartialSuccess": "Partial success, {successCount} succeeded",
       "batchFailedCount": ", {failedCount} failed",
       "batchDeletedCount": ", {deletedCount} assets have been deleted",
+      "batchAssetsDeleted": "{deletedCount} assets have been deleted",
       "selectedItemsCount": "Selected {count} / {total} items",
       "batchRejectSuccess": "Batch deleted AI tagging records successfully",
       "batchRejectFailed": "Failed to batch delete AI tagging records",
@@ -995,7 +996,9 @@
       "goToTaggingManagement": "Go to AI Tagging Management",
       "pageInputPlaceholder": "Enter page number, press Enter to jump",
       "itemsPerPage": "{count} items/page",
-      "itemsUnit": "items"
+      "itemsUnit": "items",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} already applied by another member"
     },
     "Access": {
       "roleAndPermissions": "Role & Permissions",

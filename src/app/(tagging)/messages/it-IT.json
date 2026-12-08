@@ -649,6 +649,7 @@
       "batchApprovePartialSuccess": "Successo parziale, {successCount} riusciti",
       "batchFailedCount": ", {failedCount} falliti",
       "batchDeletedCount": ", {deletedCount} risorse sono state eliminate",
+      "batchAssetsDeleted": "{deletedCount} risorse sono state eliminate",
       "selectedItemsCount": "Selezionati {count} / {total} elementi",
       "batchRejectSuccess": "Eliminazione batch record etichettatura IA riuscita",
       "batchRejectFailed": "Impossibile eliminare batch record etichettatura IA",
@@ -657,7 +658,9 @@
       "goToTaggingManagement": "Vai a gestione etichettatura IA",
       "pageInputPlaceholder": "Inserisci numero pagina, premi Invio per saltare",
       "itemsPerPage": "{count} elementi/pagina",
-      "itemsUnit": "elementi"
+      "itemsUnit": "elementi",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} già applicati da un altro membro"
     },
     "Access": {
       "roleAndPermissions": "Ruolo e permessi",

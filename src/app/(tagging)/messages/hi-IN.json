@@ -237,6 +237,7 @@
       "batchApprovePartialSuccess": "आंशिक सफलता, {successCount} सफल हुए",
       "batchApproveSuccess": "बैच को एसेट टैग में सफलतापूर्वक जोड़ा गया",
       "batchDeletedCount": ", {deletedCount} एसेट डिलीट किए गए हैं",
+      "batchAssetsDeleted": "{deletedCount} एसेट डिलीट किए गए हैं",
       "batchFailedCount": ", {failedCount} विफल रहा",
       "batchRejectConfirmDescription": "{assetNum} परिसंपत्तियों के AI टैगिंग रिकॉर्ड को हटाने की पुष्टि करें? यह ऑपरेशन पुनर्प्राप्त नहीं किया जा सकता है, कृपया सावधानी से आगे बढ़ें।",
       "batchRejectFailed": "AI टैगिंग रिकॉर्ड्स का बैच हटाने में विफल रहा",
@@ -286,7 +287,9 @@
       "today": "आज",
       "tooltipAdd": "जोड़ें",
       "tooltipRemove": "हटाएँ",
-      "totalItems": "कुल {total} वस्तुएँ"
+      "totalItems": "कुल {total} वस्तुएँ",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} पहले ही किसी अन्य सदस्य द्वारा लागू किए गए"
     },
     "Settings": {
       "AIRecognition": {

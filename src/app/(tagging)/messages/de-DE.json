@@ -237,6 +237,7 @@
       "batchApprovePartialSuccess": "Teilweiser Erfolg, {successCount} erfolgreich",
       "batchApproveSuccess": "Batch erfolgreich zu Asset-Tags hinzugefügt",
       "batchDeletedCount": ", {deletedCount} Assets wurden gelöscht",
+      "batchAssetsDeleted": "{deletedCount} Assets wurden gelöscht",
       "batchFailedCount": ", {failedCount} fehlgeschlagen",
       "batchRejectConfirmDescription": "Bestätigen Sie das Löschen der KI-Tag-Einträge von {assetNum} Assets? Dieser Vorgang kann nicht rückgängig gemacht werden, bitte vorsichtig fortfahren.",
       "batchRejectFailed": "Stapel löschen von AI-Tag-Einträgen fehlgeschlagen",
@@ -286,7 +287,9 @@
       "today": "Heute",
       "tooltipAdd": "Hinzufügen",
       "tooltipRemove": "Entfernen",
-      "totalItems": "Insgesamt {total} Artikel"
+      "totalItems": "Insgesamt {total} Artikel",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} bereits von einem anderen Mitglied angewendet"
     },
     "Settings": {
       "AIRecognition": {

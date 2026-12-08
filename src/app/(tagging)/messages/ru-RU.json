@@ -237,6 +237,7 @@
       "batchApprovePartialSuccess": "Частичный успех, {successCount} выполнено",
       "batchApproveSuccess": "Группа успешно добавлена в теги активов",
       "batchDeletedCount": ", удалено {deletedCount} активов",
+      "batchAssetsDeleted": "удалено {deletedCount} активов",
       "batchFailedCount": ", {failedCount} неудач",
       "batchRejectConfirmDescription": "Подтвердить удаление записей разметки ИИ для {assetNum} активов? Это действие невозможно отменить, пожалуйста, действуйте осторожно.",
       "batchRejectFailed": "Не удалось массово удалить записи об AI-разметке",
@@ -286,7 +287,9 @@
       "today": "Сегодня",
       "tooltipAdd": "Добавить",
       "tooltipRemove": "Удалить",
-      "totalItems": "Всего {total} товаров"
+      "totalItems": "Всего {total} товаров",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} уже применено другим участником"
     },
     "Settings": {
       "AIRecognition": {

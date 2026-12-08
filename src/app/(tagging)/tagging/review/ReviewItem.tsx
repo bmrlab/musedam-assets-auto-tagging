@@ -9,6 +9,7 @@ import type { FeatureDecisionMatch } from "@/lib/feature-decision/types";
 import { MetadataInlineReview } from "./MetadataInlineReview";
 import { reviewMetadata } from "./metadata-actions";
 import { BatchImageModeBadge } from "./components/BatchImageModeBadge";
+import { readAppliedBy } from "./tag-review";
 
 import { hasFeatureRecognitionFailure } from "@/lib/feature-decision/completion";
 
@@ -932,6 +933,11 @@ export function ReviewItem({
                             rejected: rejectedCount,
                           })}
                         </span>
+                        {readAppliedBy(queueItem.extra) ? (
+                          <span className="text-xs text-basic-5">
+                            {t("reviewAppliedBy", { name: readAppliedBy(queueItem.extra)!.name })}
+                          </span>
+                        ) : null}
                       </>
                     ) : null}
                     <span className="text-xs text-basic-5 flex items-center gap-1">
@@ -1258,6 +1264,11 @@ export function ReviewItem({
                     <BatchImageModeBadge extra={queueItem.extra} />
                     {!taggingAuditItems.some(({ status }) => status === "pending") ? (
                       <span className="rounded border border-basic-3 px-2 py-0.5 text-xs text-basic-5">{t("reviewedBadge")}</span>
+                    ) : null}
+                    {!taggingAuditItems.some(({ status }) => status === "pending") && readAppliedBy(queueItem.extra) ? (
+                      <span className="text-xs text-basic-5">
+                        {t("reviewAppliedBy", { name: readAppliedBy(queueItem.extra)!.name })}
+                      </span>
                     ) : null}
                     {isLatestBatch ? (
                       <span className="ml-2 inline-flex items-center rounded-[4px] border border-danger-3 bg-danger-1 px-[13px] py-[2px] text-xs text-danger-6">

@@ -289,6 +289,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
       let failedCount = 0;
       let deletedCount = 0;
       let changedCount = 0;
+      let handledCount = 0;
 
       for (let start = 0; start < selectedAssets.length; start += BATCH_APPROVE_CHUNK_SIZE) {
         const chunk = selectedAssets.slice(start, start + BATCH_APPROVE_CHUNK_SIZE);
@@ -297,7 +298,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
           chunk.flatMap(asset => excludedMetadataByAsset[asset.assetObject.id] ?? []),
           reviewMetadata,
         );
-        const result = chunk.every(asset => !asset.batch.length) ? { success: true as const, data: { failedCount: 0, deletedCount: 0, changedCount: 0 } } : await batchApproveAuditItemsAction({
+        const result = chunk.every(asset => !asset.batch.length) ? { success: true as const, data: { failedCount: 0, deletedCount: 0, changedCount: 0, handledCount: 0 } } : await batchApproveAuditItemsAction({
           assetObjects: chunk.filter(asset => asset.batch.length > 0).map(({ assetObject, batch }) => ({
             id: assetObject.id,
             slug: assetObject.slug,
@@ -315,22 +316,26 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
           failedCount += result.data.failedCount;
           deletedCount += result.data.deletedCount;
           changedCount += result.data.changedCount;
+          handledCount += result.data.handledCount;
         } else {
           failedCount += chunk.length;
         }
       }
 
       const successCount = selectedAssets.length - failedCount - deletedCount - changedCount;
+      const handledClause = handledCount > 0 ? t("batchAppliedByOthers", { count: handledCount }) : "";
 
       if (changedCount > 0) {
-        toast.warning(t("featureReviewChanged"));
-      } else if (failedCount === 0) {
-        toast.success(t("batchApproveSuccess"));
-      } else if (successCount === 0) {
-        toast.error(t("noCorrespondingTag"))
+        toast.warning(t("featureReviewChanged") + handledClause);
+      } else if (deletedCount > 0 && successCount === 0 && failedCount === 0) {
+        toast.warning(t("batchAssetsDeleted", { deletedCount }) + handledClause);
+      } else if (failedCount === 0 && deletedCount === 0) {
+        toast.success(t("batchApproveSuccess") + handledClause);
+      } else if (successCount === 0 && deletedCount === 0) {
+        toast.error(t("noCorrespondingTag"));
         return;
       } else {
-        toast.warning(t("batchApprovePartialSuccess", { successCount }) + (failedCount > 0 ? t("batchFailedCount", { failedCount }) : "") + (deletedCount > 0 ? t("batchDeletedCount", { deletedCount }) : ""));
+        toast.warning(t("batchApprovePartialSuccess", { successCount }) + (failedCount > 0 ? t("batchFailedCount", { failedCount }) : "") + (deletedCount > 0 ? t("batchDeletedCount", { deletedCount }) : "") + handledClause);
       }
 
       if (failedCount === 0 && changedCount === 0) {
@@ -450,10 +455,10 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
           <Select value={contentFilter} onValueChange={changeContent}>
             <SelectTrigger className="w-fit gap-2 !h-8 rounded-md" aria-label={tm("reviewContent")}><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">{tm("reviewContent")}：{tm("allContent")}</SelectItem>
-              <SelectItem value="tags">{tm("reviewContent")}：{tm("onlyTags")}</SelectItem>
-              <SelectItem value="features">{tm("reviewContent")}：{tm("onlyFeatures")}</SelectItem>
-              {metadataAvailable && <SelectItem value="fields">{tm("reviewContent")}：{tm("onlyFields")}</SelectItem>}
+              <SelectItem value="all">{tm("allContent")}</SelectItem>
+              <SelectItem value="tags">{tm("onlyTags")}</SelectItem>
+              <SelectItem value="features">{tm("onlyFeatures")}</SelectItem>
+              {metadataAvailable && <SelectItem value="fields">{tm("onlyFields")}</SelectItem>}
             </SelectContent>
           </Select>
 

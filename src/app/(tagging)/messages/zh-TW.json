@@ -236,7 +236,8 @@
       "batchApproveFailed": "批次新增至素材標籤失敗",
       "batchApprovePartialSuccess": "部分新增成功，其中 {successCount} 個成功",
       "batchApproveSuccess": "批次新增至素材標籤成功",
-      "batchDeletedCount": ", {deletedCount} 個素材已被刪除",
+      "batchDeletedCount": ", {deletedCount} 個素材已刪除",
+      "batchAssetsDeleted": "{deletedCount} 個素材已刪除",
       "batchFailedCount": ", {failedCount} 個失敗",
       "batchRejectConfirmDescription": "確認刪除 {assetNum} 個素材的 AI 標記記錄？此操作不可恢復，請謹慎操作。",
       "batchRejectFailed": "批次刪除 AI 標記記錄失敗",
@@ -286,7 +287,9 @@
       "today": "今天",
       "tooltipAdd": "新增",
       "tooltipRemove": "移除",
-      "totalItems": "全部 {total} 項"
+      "totalItems": "全部 {total} 項",
+      "reviewAppliedBy": "處理人 {name}",
+      "batchAppliedByOthers": "，其中 {count} 條已被其他成員套用"
     },
     "Settings": {
       "AIRecognition": {

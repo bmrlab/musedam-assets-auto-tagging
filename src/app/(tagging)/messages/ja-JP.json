@@ -237,6 +237,7 @@
       "batchApprovePartialSuccess": "一部の追加に成功しました。うち {successCount} 件が成功しました",
       "batchApproveSuccess": "一括で素材タグに追加しました",
       "batchDeletedCount": ", {deletedCount} 件の素材が削除されました",
+      "batchAssetsDeleted": "{deletedCount} 件の素材が削除されました",
       "batchFailedCount": ", {failedCount} 件失敗",
       "batchRejectConfirmDescription": "{assetNum} 件の素材のAIタグ付け記録を削除してもよろしいですか？この操作は取り消せませんので、ご注意ください。",
       "batchRejectFailed": "AIタグ付けレコードの一括削除に失敗しました",
@@ -286,7 +287,9 @@
       "today": "今日",
       "tooltipAdd": "追加",
       "tooltipRemove": "削除",
-      "totalItems": "全部 {total} 件"
+      "totalItems": "全部 {total} 件",
+      "reviewAppliedBy": "処理者 {name}",
+      "batchAppliedByOthers": "、うち {count} 件は他のメンバーが適用済み"
     },
     "Settings": {
       "AIRecognition": {

@@ -237,6 +237,7 @@
       "batchApprovePartialSuccess": "Sucesso parcial, {successCount} concluídos com êxito",
       "batchApproveSuccess": "Lote adicionado às tags de ativos com sucesso",
       "batchDeletedCount": ", {deletedCount} ativos foram excluídos",
+      "batchAssetsDeleted": "{deletedCount} ativos foram excluídos",
       "batchFailedCount": ", {failedCount} com falha",
       "batchRejectConfirmDescription": "Confirmar a exclusão do registro de marcação de IA de {assetNum} ativos? Esta operação não pode ser recuperada, prossiga com cautela.",
       "batchRejectFailed": "Falha ao excluir em lote registros de marcação de IA",
@@ -286,7 +287,9 @@
       "today": "Hoje",
       "tooltipAdd": "Adicionar",
       "tooltipRemove": "Remover",
-      "totalItems": "Total de {total} itens"
+      "totalItems": "Total de {total} itens",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} já aplicados por outro membro"
     },
     "Settings": {
       "AIRecognition": {

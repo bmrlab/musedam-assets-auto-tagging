@@ -60,7 +60,7 @@ import {
   loadReviewFeatureLibrary,
   searchReviewFeatureLibrary,
 } from "./feature-review-server";
-import { createTagReviewSnapshot } from "./tag-review";
+import { createTagReviewSnapshot, mergeAppliedBy, readAppliedBy } from "./tag-review";
 
 import { attachReviewQueues, reviewQueueItemsQuery } from "./review-list-data";
 
@@ -732,7 +732,7 @@ export async function approveAuditItemsAction({
   manualTagIds?: number[];
   append?: boolean;
 }): Promise<ServerActionResult<void>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ user, team: { id: teamId } }) => {
     let stage = "prepare";
     try {
       const featureLibraryFeatures = await getServerFeatureLibraryFeatures();
@@ -740,6 +740,7 @@ export async function approveAuditItemsAction({
         where: { id: teamId },
         select: { id: true, slug: true },
       });
+      const reviewActor = await loadReviewActor(user.id);
 
       const musedamAssetId = slugToId("assetObject", assetSlug);
 
@@ -956,6 +957,7 @@ export async function approveAuditItemsAction({
           ...manualFeatures.flatMap((feature) => feature.tags.map((tag) => tag.assetTagId)),
         ],
       });
+      const recordActor = requestedAuditItems.some((item) => item.status === "approved");
       stage = "save-review";
       await prisma.$transaction(async (tx) => {
         // Tag and feature recommendations historically share review rows. Retain a
@@ -1005,7 +1007,7 @@ export async function approveAuditItemsAction({
         const tagOnlyQueues = contentScope === "tags" ? [...new Map(storedAuditItems.flatMap(row => row.queueItem ? [[row.queueItem.id, row.queueItem] as const] : [])).values()] : [];
         for (const queueItem of tagOnlyQueues) {
           await tx.taggingQueueItem.update({ where: { id: queueItem.id, teamId }, data: { extra: {
-            ...(queueItem.extra as Prisma.JsonObject),
+            ...(recordActor ? mergeAppliedBy(queueItem.extra, reviewActor) : (queueItem.extra as Prisma.JsonObject)),
             tagReview: (queueItem.extra as Prisma.JsonObject | null)?.tagReview ?? tagReview,
           } } });
         }
@@ -1014,7 +1016,7 @@ export async function approveAuditItemsAction({
             where: { id: queueItem.id, teamId },
             data: {
               extra: {
-                ...(queueItem.extra as Prisma.JsonObject),
+                ...(recordActor ? mergeAppliedBy(queueItem.extra, reviewActor) : (queueItem.extra as Prisma.JsonObject)),
                 ...(contentScope === "features"
                   ? {}
                   : {
@@ -1193,6 +1195,14 @@ export async function rejectAuditItemsAction({
   });
 }
 
+async function loadReviewActor(userId: number) {
+  const row = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true, slug: true },
+  });
+  return { userId, name: row?.name.trim() || row?.slug || String(userId) };
+}
+
 export async function batchApproveAuditItemsAction({
   assetObjects,
   append = true,
@@ -1200,9 +1210,14 @@ export async function batchApproveAuditItemsAction({
   assetObjects: BatchApproveAssetRef[];
   append?: boolean;
 }): Promise<
-  ServerActionResult<{ failedCount: number; deletedCount: number; changedCount: number }>
+  ServerActionResult<{
+    failedCount: number;
+    deletedCount: number;
+    changedCount: number;
+    handledCount: number;
+  }>
 > {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ user, team: { id: teamId } }) => {
     try {
       const team = await prisma.team.findUniqueOrThrow({
         where: { id: teamId },
@@ -1211,8 +1226,13 @@ export async function batchApproveAuditItemsAction({
       const featureLibraryFeatures = await getServerFeatureLibraryFeatures();
 
       let failedCount = 0;
-      const deletedCount = 0;
+      let deletedCount = 0;
       let changedCount = 0;
+      let handledCount = 0;
+      const settledAssetIds: number[] = [];
+      const deletedAssetIds: number[] = [];
+      const unseenAssetIds: number[] = [];
+      const reviewActor = await loadReviewActor(user.id);
       const assetRefs = assetObjects
         .map((assetObject) => {
           try {
@@ -1281,6 +1301,11 @@ export async function batchApproveAuditItemsAction({
       );
       // 按资产分组处理
       for (const assetObject of assetRefs) {
+        if (!existingMuseDAMAssetIds.has(assetObject.musedamAssetId.toString())) {
+          deletedCount++;
+          deletedAssetIds.push(assetObject.id);
+          continue;
+        }
         const assetAuditItems = auditItems.filter(
           (item) =>
             item.assetObjectId === assetObject.id &&
@@ -1288,8 +1313,9 @@ export async function batchApproveAuditItemsAction({
             isDisplayedAuditItem(item, item.queueItem?.result, featureLibraryFeatures),
         );
 
+        // 列表上已经没有可展示的待审核项。稍后区分是其他成员已应用，还是只剩不可展示的残留。
         if (assetAuditItems.length === 0) {
-          failedCount++;
+          unseenAssetIds.push(assetObject.id);
           continue;
         }
         let validatedManualTagIds: number[];
@@ -1391,16 +1417,10 @@ export async function batchApproveAuditItemsAction({
           selectedFeatures.length === 0 &&
           validatedManualTagIds.length === 0
         ) {
-          failedCount++;
+          settledAssetIds.push(assetObject.id);
           continue;
         }
         const { musedamAssetId } = assetObject;
-
-        if (!existingMuseDAMAssetIds.has(musedamAssetId.toString())) {
-          // Empty results can mean insufficient API permissions, not deletion.
-          failedCount++;
-          continue;
-        }
         const combinedApprovedTagIds = Array.from(
           new Set([
             ...finalAssetAuditItems
@@ -1499,7 +1519,7 @@ export async function batchApproveAuditItemsAction({
               where: { id: queueItem.id, teamId },
               data: {
                 extra: {
-                  ...(queueItem.extra as Prisma.JsonObject),
+                  ...mergeAppliedBy(queueItem.extra, reviewActor),
                   tagReview: (queueItem.extra as Prisma.JsonObject | null)?.tagReview ?? tagReview,
                   featureReview: createFeatureReviewSnapshot(
                     queueItem.result,
@@ -1512,6 +1532,54 @@ export async function batchApproveAuditItemsAction({
           }
         });
         approvedAssetRefs.push(assetObject);
+      }
+
+      if (unseenAssetIds.length > 0) {
+        const approvedRows = await prisma.taggingAuditItem.findMany({
+          where: { teamId, assetObjectId: { in: unseenAssetIds }, status: "approved" },
+          select: { assetObjectId: true, status: true, queueItem: { select: { extra: true } } },
+        });
+        const appliedByOthers = new Set<number>();
+        for (const row of approvedRows) {
+          if (row.assetObjectId == null || row.status !== "approved") continue;
+          const actor = readAppliedBy(row.queueItem?.extra);
+          if (!actor || actor.userId !== user.id) appliedByOthers.add(row.assetObjectId);
+        }
+        handledCount = appliedByOthers.size;
+        for (const assetId of unseenAssetIds) settledAssetIds.push(assetId);
+      }
+      if (settledAssetIds.length > 0) {
+        await prisma.taggingAuditItem.updateMany({
+          where: { teamId, assetObjectId: { in: settledAssetIds }, status: "pending" },
+          data: { status: "approved" },
+        });
+      }
+      if (deletedAssetIds.length > 0) {
+        await prisma.$transaction(async (tx) => {
+          await tx.taggingAuditItem.updateMany({
+            where: { teamId, assetObjectId: { in: deletedAssetIds }, status: "pending" },
+            data: { status: "rejected" },
+          });
+          await tx.metadataAuditItem.updateMany({
+            where: { teamId, assetObjectId: { in: deletedAssetIds }, status: "pending" },
+            data: { status: "rejected" },
+          });
+          const deletedAssets = await tx.assetObject.findMany({
+            where: { teamId, id: { in: deletedAssetIds } },
+            select: { id: true, extra: true },
+          });
+          for (const asset of deletedAssets) {
+            await tx.assetObject.update({
+              where: { id: asset.id },
+              data: {
+                extra: {
+                  ...((asset.extra as Prisma.JsonObject | null) ?? {}),
+                  reviewAssetDeleted: true,
+                },
+              },
+            });
+          }
+        });
       }
 
       // 从 MuseDAM 批量获取更新后的素材标签并同步到本地数据库
@@ -1551,7 +1619,7 @@ export async function batchApproveAuditItemsAction({
 
       return {
         success: true,
-        data: { failedCount, deletedCount, changedCount },
+        data: { failedCount, deletedCount, changedCount, handledCount },
       };
     } catch (error) {
       console.error("批量添加失败:", error);

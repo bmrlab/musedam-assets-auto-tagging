@@ -944,6 +944,7 @@
       "batchApprovePartialSuccess": "Sebagian berhasil, {successCount} berhasil",
       "batchFailedCount": ", {failedCount} gagal",
       "batchDeletedCount": ", {deletedCount} aset telah dihapus",
+      "batchAssetsDeleted": "{deletedCount} aset telah dihapus",
       "selectedItemsCount": "Dipilih {count} / {total} item",
       "batchRejectSuccess": "Berhasil menghapus batch catatan pelabelan AI",
       "batchRejectFailed": "Gagal menghapus batch catatan pelabelan AI",
@@ -952,7 +953,9 @@
       "goToTaggingManagement": "Buka Manajemen Pelabelan AI",
       "pageInputPlaceholder": "Masukkan nomor halaman, tekan Enter untuk melompat",
       "itemsPerPage": "{count} item/halaman",
-      "itemsUnit": "item"
+      "itemsUnit": "item",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} sudah diterapkan oleh anggota lain"
     },
     "Access": {
       "roleAndPermissions": "Peran & Izin",

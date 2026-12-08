@@ -903,6 +903,7 @@
       "batchApprovePartialSuccess": "Kısmi başarı, {successCount} başarılı",
       "batchFailedCount": ", {failedCount} başarısız",
       "batchDeletedCount": ", {deletedCount} varlık silindi",
+      "batchAssetsDeleted": "{deletedCount} varlık silindi",
       "selectedItemsCount": "Seçilen {count} / {total} öğe",
       "batchRejectSuccess": "AI etiketleme kayıtları toplu olarak başarıyla silindi",
       "batchRejectFailed": "AI etiketleme kayıtlarını toplu silme başarısız",
@@ -911,7 +912,9 @@
       "goToTaggingManagement": "AI Etiketleme Yönetimine Git",
       "pageInputPlaceholder": "Sayfa numarasını girin, atlamak için Enter'a basın",
       "itemsPerPage": "{count} öğe/sayfa",
-      "itemsUnit": "öğe"
+      "itemsUnit": "öğe",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} başka bir üye tarafından uygulanmış"
     },
     "Access": {
       "roleAndPermissions": "Rol ve İzinler",

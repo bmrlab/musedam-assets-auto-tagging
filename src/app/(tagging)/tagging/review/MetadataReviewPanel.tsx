@@ -207,10 +207,10 @@ export function MetadataReviewPanel({
           {dropdown(
             "fields",
             [
-              ["all", `${t("reviewContent")}：${t("allContent")}`],
-              ["tags", `${t("reviewContent")}：${t("onlyTags")}`],
-              ["features", `${t("reviewContent")}：${t("onlyFeatures")}`],
-              ["fields", `${t("reviewContent")}：${t("onlyFields")}`],
+              ["all", t("allContent")],
+              ["tags", t("onlyTags")],
+              ["features", t("onlyFeatures")],
+              ["fields", t("onlyFields")],
             ],
             t("reviewContent"),
             (value) => onContentChange?.(value),

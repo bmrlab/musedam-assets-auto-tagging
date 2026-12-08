@@ -903,6 +903,7 @@
       "batchApprovePartialSuccess": "Częściowy sukces, {successCount} powiodło się",
       "batchFailedCount": ", {failedCount} nie powiodło się",
       "batchDeletedCount": ", {deletedCount} zasobów zostało usuniętych",
+      "batchAssetsDeleted": "{deletedCount} zasobów zostało usuniętych",
       "selectedItemsCount": "Wybrano {count} / {total} elementów",
       "batchRejectSuccess": "Pomyślnie usunięto wsadowo rekordy tagowania AI",
       "batchRejectFailed": "Nie udało się usunąć wsadowo rekordów tagowania AI",
@@ -911,7 +912,9 @@
       "goToTaggingManagement": "Przejdź do zarządzania tagowaniem AI",
       "pageInputPlaceholder": "Wprowadź numer strony, naciśnij Enter, aby przejść",
       "itemsPerPage": "{count} elementów/strona",
-      "itemsUnit": "elementy"
+      "itemsUnit": "elementy",
+      "reviewAppliedBy": "Applied by {name}",
+      "batchAppliedByOthers": ", {count} już zastosowane przez innego członka"
     },
     "Access": {
       "roleAndPermissions": "Rola i uprawnienia",

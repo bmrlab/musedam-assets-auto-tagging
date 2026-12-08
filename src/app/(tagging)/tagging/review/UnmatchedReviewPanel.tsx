@@ -97,11 +97,11 @@ export function UnmatchedReviewPanel({
             content,
             tm("reviewContent"),
             [
-              ["all", `${tm("reviewContent")}：${tm("allContent")}`],
-              ["tags", `${tm("reviewContent")}：${tm("onlyTags")}`],
-              ["features", `${tm("reviewContent")}：${tm("onlyFeatures")}`],
+              ["all", tm("allContent")],
+              ["tags", tm("onlyTags")],
+              ["features", tm("onlyFeatures")],
               ...(metadataAvailable
-                ? [["fields", `${tm("reviewContent")}：${tm("onlyFields")}`] as [string, string]]
+                ? [["fields", tm("onlyFields")] as [string, string]]
                 : []),
             ],
             onContentChange,
