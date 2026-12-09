@@ -37,7 +37,7 @@ export function ReviewQueueTimes({
   endsAt?: Date | string | null;
   className?: string;
 }) {
-  const t = useTranslations("Tagging.Review");
+  const t = useTranslations("Tagging.Review") as (key: string) => string;
   const locale = useLocale();
   return (
     <span className={cn("flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-basic-5", className)}>
@@ -146,7 +146,7 @@ export function ReviewTimeFilterMenu({
   onCompletedChange: (value: ReviewTimeRange) => void;
   triggerClassName?: string;
 }) {
-  const t = useTranslations("Tagging.Review");
+  const t = useTranslations("Tagging.Review") as (key: string) => string;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -201,7 +201,7 @@ export function ReviewSortMenu({
   onSortOrderChange: (value: ReviewSortOrder) => void;
   triggerClassName?: string;
 }) {
-  const t = useTranslations("Tagging.Review");
+  const t = useTranslations("Tagging.Review") as (key: string) => string;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
