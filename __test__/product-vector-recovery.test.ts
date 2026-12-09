@@ -88,15 +88,17 @@ describe("Feature vector recovery queues", () => {
   ] as const)(
     "returns stale %s processing records to pending",
     async (_name, model, processPending) => {
-      model.updateMany.mockResolvedValueOnce({ count: 3 });
+      // 第一次 updateMany 把中断过两次的记录标为 failed，第二次才把其余卡住的记录退回 pending
+      model.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 3 });
       model.findMany.mockResolvedValueOnce([]);
 
       const result = await processPending();
 
-      expect(model.updateMany).toHaveBeenCalledWith(
+      expect(model.updateMany).toHaveBeenNthCalledWith(
+        2,
         expect.objectContaining({
           where: expect.objectContaining({ status: "processing" }),
-          data: { status: "pending" },
+          data: expect.objectContaining({ status: "pending" }),
         }),
       );
       expect(result).toEqual({ processing: 0, recovered: 3, skipped: 0 });
@@ -106,17 +108,19 @@ describe("Feature vector recovery queues", () => {
   it("atomically claims pending products before processing them", async () => {
     mocks.assetProduct.updateMany
       .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 0 })
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
     mocks.assetProduct.findMany.mockResolvedValueOnce([{ id: "product-1", teamId: 7 }]);
 
     const result = await processPendingAssetProductReferenceVectors();
 
+    // 认领时保留 processingError：再次中断时据此判定为二次中断
     expect(mocks.assetProduct.updateMany).toHaveBeenNthCalledWith(
-      2,
+      3,
       expect.objectContaining({
         where: { id: "product-1", teamId: 7, status: "pending" },
-        data: { status: "processing", processingError: null, processedAt: null },
+        data: { status: "processing", processedAt: null },
       }),
     );
     expect(result).toEqual({ processing: 1, recovered: 0, skipped: 0 });

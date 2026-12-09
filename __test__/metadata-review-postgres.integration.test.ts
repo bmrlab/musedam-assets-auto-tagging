@@ -59,8 +59,10 @@ vi.mock("@/lib/feature-library-server", () => ({
 vi.mock("@/musedam/assets", () => ({
   batchSyncAssetThumbnails: async () => {},
   setAssetTagsToMuseDAM: vi.fn(),
+  setAssetsTagsItemsToMuseDAM: async () => [],
   syncSingleAssetFromMuseDAM: vi.fn(),
   bindFeatureMaterialToMuseDAM: vi.fn(),
+  bindFeatureMaterialsToMuseDAM: async () => [],
   getFeatureByAssetFromMuseDAM: async () => [],
 }));
 vi.mock("@/app/(tagging)/tagging/review/feature-review-server", () => ({

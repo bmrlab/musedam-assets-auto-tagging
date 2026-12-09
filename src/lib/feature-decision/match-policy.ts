@@ -104,10 +104,16 @@ export function getAcceptedIpMatches(
 }
 
 
-/** Conflict and specificity notes explain a score; they are not extra acceptance gates. */
+/**
+ * Conflict and specificity notes explain a score; they are not extra acceptance gates.
+ * A logo backed by path evidence alone requires the logo's configured folder inclusion rule.
+ */
 export function getScoredFeaturePredictions(diagnostics: FeatureDecisionDiagnostics | undefined) {
   if (diagnostics?.decision.status !== "completed" || hasFeatureRecognitionFailure(diagnostics)) return [];
+  const folderMatched = new Set(diagnostics.folderMatchedLogoIds ?? []);
   return (diagnostics.decision.result?.matches ?? []).filter(match =>
-    Number.isFinite(match.confidence) && match.confidence >= 0 && match.confidence <= 100,
+    Number.isFinite(match.confidence) && match.confidence >= 0 && match.confidence <= 100 &&
+    !(match.candidateId.startsWith("logo:") && Array.isArray(match.evidence) && match.evidence.length > 0 &&
+      match.evidence.every(evidence => evidence === "path") && !folderMatched.has(match.candidateId.slice(5))),
   );
 }

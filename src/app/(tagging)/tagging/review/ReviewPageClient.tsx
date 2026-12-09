@@ -32,7 +32,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { CheckIcon, Loader2Icon, Search, XIcon } from "lucide-react";
+import { CheckCheckIcon, CheckIcon, Loader2Icon, Search, XIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -40,6 +40,7 @@ import { reviewScopedAssetsAction, type ReviewTagSearchResult, AssetWithAuditIte
 import { ReviewItem } from "./ReviewItem";
 import { ReviewListSkeleton } from "./components/ReviewListSkeleton";
 import { useProgressiveReview } from "./use-progressive-review";
+import { addApproveCounts, applyAllPending, emptyApproveCounts, type ApproveCounts } from "./apply-all";
 import { featureKey, getFeatureReviewVersions, type ReviewFeatureSearchResult } from "./feature-review";
 import { useTheme } from "next-themes";
 import Image from "next/image";
@@ -50,6 +51,7 @@ import { useSession } from "@/components/AuthProvider";
 import { useIsMobile } from "@/hooks/use-mobile";
 
 const BATCH_APPROVE_CHUNK_SIZE = 10;
+const APPLY_ALL_PAGE_SIZE = 100;
 
 export default function ReviewPageClient({ metadataAvailable = false }: { metadataAvailable?: boolean }) {
   const isMobile = useIsMobile();
@@ -202,23 +204,25 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
       );
   };
 
+  const toScopedAssetRef = (asset: AssetWithAuditItemsBatch) => ({
+    id: asset.assetObject.id,
+    slug: asset.assetObject.slug,
+    auditItemIds: asset.batch.filter(group => getFeatureReviewVersions(asset.batch)[group.queueItem.id] !== undefined).flatMap(group => group.taggingAuditItems.map(item => item.id)),
+    featureReviewVersions: getFeatureReviewVersions(asset.batch),
+    manualTagIds: (manualTagsByAsset[asset.assetObject.id] ?? []).map((tag) => tag.id),
+    manualFeatureKeys: (manualFeaturesByAsset[asset.assetObject.id] ?? []).map((feature) =>
+      featureKey(feature.featureType, feature.id),
+    ),
+    rejectedFeatureKeys: rejectedFeaturesByAsset[asset.assetObject.id] ?? [],
+  });
+
   const reviewScopedSelection = async (decision: "approve" | "reject") => {
     if (contentFilter !== "tags" && contentFilter !== "features") return;
     for (let start = 0; start < selectedAssets.length; start += 10) {
       const result = await reviewScopedAssetsAction({
         content: contentFilter,
         decision,
-        assetObjects: selectedAssets.slice(start, start + 10).map((asset) => ({
-          id: asset.assetObject.id,
-          slug: asset.assetObject.slug,
-          auditItemIds: asset.batch.filter(group => getFeatureReviewVersions(asset.batch)[group.queueItem.id] !== undefined).flatMap(group => group.taggingAuditItems.map(item => item.id)),
-          featureReviewVersions: getFeatureReviewVersions(asset.batch),
-          manualTagIds: (manualTagsByAsset[asset.assetObject.id] ?? []).map((tag) => tag.id),
-          manualFeatureKeys: (manualFeaturesByAsset[asset.assetObject.id] ?? []).map((feature) =>
-            featureKey(feature.featureType, feature.id),
-          ),
-          rejectedFeatureKeys: rejectedFeaturesByAsset[asset.assetObject.id] ?? [],
-        })),
+        assetObjects: selectedAssets.slice(start, start + 10).map(toScopedAssetRef),
       });
       if (!result.success) throw new Error(result.message);
     }
@@ -279,6 +283,117 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
     }
   }, []);
 
+  // 一组素材（最多 BATCH_APPROVE_CHUNK_SIZE 个）按当前审核内容添加，返回各类结果计数
+  const approveChunk = async (chunk: AssetWithAuditItemsBatch[]): Promise<ApproveCounts> => {
+    if (contentFilter === "tags" || contentFilter === "features") {
+      const result = await reviewScopedAssetsAction({
+        content: contentFilter,
+        decision: "approve",
+        assetObjects: chunk.map(toScopedAssetRef),
+      });
+      return { ...emptyApproveCounts(), failedCount: result.success ? 0 : chunk.length };
+    }
+    await applyMetadataReviewSelection(
+      chunk.flatMap(asset => asset.metadataReviews || []),
+      chunk.flatMap(asset => excludedMetadataByAsset[asset.assetObject.id] ?? []),
+      reviewMetadata,
+    );
+    if (chunk.every(asset => !asset.batch.length)) return emptyApproveCounts();
+    const result = await batchApproveAuditItemsAction({
+      assetObjects: chunk.filter(asset => asset.batch.length > 0).map(({ assetObject, batch }) => ({
+        id: assetObject.id,
+        slug: assetObject.slug,
+        manualTagIds: (manualTagsByAsset[assetObject.id] ?? []).map((tag) => tag.id),
+        featureReviewVersions: getFeatureReviewVersions(batch),
+        rejectedFeatureKeys: rejectedFeaturesByAsset[assetObject.id] ?? [],
+        manualFeatureKeys: (manualFeaturesByAsset[assetObject.id] ?? []).map((feature) =>
+          featureKey(feature.featureType, feature.id),
+        ),
+      })),
+      append: true,
+    });
+    return result.success && result.data
+      ? result.data
+      : { ...emptyApproveCounts(), failedCount: chunk.length };
+  };
+
+  /** Shows the batch result; returns false when nothing could be added. */
+  const reportApproveCounts = (assetCount: number, { failedCount, deletedCount, changedCount, handledCount }: ApproveCounts) => {
+    const successCount = assetCount - failedCount - deletedCount - changedCount;
+    const handledClause = handledCount > 0 ? t("batchAppliedByOthers", { count: handledCount }) : "";
+
+    if (changedCount > 0) {
+      toast.warning(t("featureReviewChanged") + handledClause);
+    } else if (deletedCount > 0 && successCount === 0 && failedCount === 0) {
+      toast.warning(t("batchAssetsDeleted", { deletedCount }) + handledClause);
+    } else if (failedCount === 0 && deletedCount === 0) {
+      toast.success(t("batchApproveSuccess") + handledClause);
+    } else if (successCount === 0 && deletedCount === 0) {
+      toast.error(t("noCorrespondingTag"));
+      return false;
+    } else {
+      toast.warning(t("batchApprovePartialSuccess", { successCount }) + (failedCount > 0 ? t("batchFailedCount", { failedCount }) : "") + (deletedCount > 0 ? t("batchDeletedCount", { deletedCount }) : "") + handledClause);
+    }
+    return true;
+  };
+
+  const applyAllStopRef = useRef(false);
+  const [applyAllProgress, setApplyAllProgress] = useState<{ done: number; total: number } | null>(null);
+  const [applyAllStopping, setApplyAllStopping] = useState(false);
+  const handleApplyAll = async () => {
+    const content = contentFilter === "tags" || contentFilter === "features" ? contentFilter : "all";
+    const createdBefore = new Date().toISOString();
+    applyAllStopRef.current = false;
+    setApplyAllStopping(false);
+    setLoading(true);
+    setApplyAllProgress({ done: 0, total });
+    const attempted = new Set<number>();
+    const counts = emptyApproveCounts();
+    try {
+      await applyAllPending({
+        fetchFrom: async (skip) => {
+          const page = await fetchAssetsWithAuditItems(
+            Math.floor(skip / APPLY_ALL_PAGE_SIZE) + 1, APPLY_ALL_PAGE_SIZE, "pending",
+            confidenceFilter === "all" ? undefined : confidenceFilter, searchQuery || undefined,
+            timeFilter === "all" ? undefined : timeFilter, skip % APPLY_ALL_PAGE_SIZE, APPLY_ALL_PAGE_SIZE,
+            content, createdBefore,
+          );
+          if (!page.success) throw new Error(page.message);
+          return page.data;
+        },
+        getId: asset => asset.assetObject.id,
+        approveChunk,
+        chunkSize: BATCH_APPROVE_CHUNK_SIZE,
+        shouldStop: () => applyAllStopRef.current,
+        onProgress: (done, total) => setApplyAllProgress({ done, total }),
+        attempted,
+        counts,
+      });
+      if (attempted.size === 0) {
+        toast.info(t("noAssetsToReview"));
+      } else {
+        reportApproveCounts(attempted.size, counts);
+        if (applyAllStopRef.current) toast.info(t("applyAllStopped", { count: attempted.size }));
+      }
+    } catch (error: unknown) {
+      console.error(error);
+      toast.error(error instanceof Error ? error.message : t("batchApproveFailed"));
+    } finally {
+      // 与批量添加一致：手动添加的特征随提交清空，手动标签仅在全部成功时清空
+      const notAttempted = <T,>(current: Record<number, T>) =>
+        Object.fromEntries(Object.entries(current).filter(([id]) => !attempted.has(Number(id))));
+      setManualFeaturesByAsset(notAttempted);
+      if (counts.failedCount === 0 && counts.changedCount === 0) setManualTagsByAsset(notAttempted);
+      setSelectedAssets([]);
+      setSelectedAssetIds(new Set());
+      setApplyAllProgress(null);
+      setApplyAllStopping(false);
+      setLoading(false);
+      setCurrentPage(1);
+      void refreshDataWithFilters(1);
+    }
+  };
+
   // 批量通过审核
   const handleBatchApprove = useCallback(async () => {
     if (selectedAssets.length === 0) return;
@@ -286,57 +401,12 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
     setLoading(true);
     try {
       if (contentFilter === "tags" || contentFilter === "features") { await reviewScopedSelection("approve"); return; }
-      let failedCount = 0;
-      let deletedCount = 0;
-      let changedCount = 0;
-      let handledCount = 0;
-
+      const counts = emptyApproveCounts();
       for (let start = 0; start < selectedAssets.length; start += BATCH_APPROVE_CHUNK_SIZE) {
-        const chunk = selectedAssets.slice(start, start + BATCH_APPROVE_CHUNK_SIZE);
-        await applyMetadataReviewSelection(
-          chunk.flatMap(asset => asset.metadataReviews || []),
-          chunk.flatMap(asset => excludedMetadataByAsset[asset.assetObject.id] ?? []),
-          reviewMetadata,
-        );
-        const result = chunk.every(asset => !asset.batch.length) ? { success: true as const, data: { failedCount: 0, deletedCount: 0, changedCount: 0, handledCount: 0 } } : await batchApproveAuditItemsAction({
-          assetObjects: chunk.filter(asset => asset.batch.length > 0).map(({ assetObject, batch }) => ({
-            id: assetObject.id,
-            slug: assetObject.slug,
-            manualTagIds: (manualTagsByAsset[assetObject.id] ?? []).map((tag) => tag.id),
-            featureReviewVersions: getFeatureReviewVersions(batch),
-            rejectedFeatureKeys: rejectedFeaturesByAsset[assetObject.id] ?? [],
-            manualFeatureKeys: (manualFeaturesByAsset[assetObject.id] ?? []).map((feature) =>
-              featureKey(feature.featureType, feature.id),
-            ),
-          })),
-          append: true,
-        });
-
-        if (result.success && result.data) {
-          failedCount += result.data.failedCount;
-          deletedCount += result.data.deletedCount;
-          changedCount += result.data.changedCount;
-          handledCount += result.data.handledCount;
-        } else {
-          failedCount += chunk.length;
-        }
+        addApproveCounts(counts, await approveChunk(selectedAssets.slice(start, start + BATCH_APPROVE_CHUNK_SIZE)));
       }
-
-      const successCount = selectedAssets.length - failedCount - deletedCount - changedCount;
-      const handledClause = handledCount > 0 ? t("batchAppliedByOthers", { count: handledCount }) : "";
-
-      if (changedCount > 0) {
-        toast.warning(t("featureReviewChanged") + handledClause);
-      } else if (deletedCount > 0 && successCount === 0 && failedCount === 0) {
-        toast.warning(t("batchAssetsDeleted", { deletedCount }) + handledClause);
-      } else if (failedCount === 0 && deletedCount === 0) {
-        toast.success(t("batchApproveSuccess") + handledClause);
-      } else if (successCount === 0 && deletedCount === 0) {
-        toast.error(t("noCorrespondingTag"));
-        return;
-      } else {
-        toast.warning(t("batchApprovePartialSuccess", { successCount }) + (failedCount > 0 ? t("batchFailedCount", { failedCount }) : "") + (deletedCount > 0 ? t("batchDeletedCount", { deletedCount }) : "") + handledClause);
-      }
+      if (!reportApproveCounts(selectedAssets.length, counts)) return;
+      const { failedCount, changedCount } = counts;
 
       if (failedCount === 0 && changedCount === 0) {
         setManualTagsByAsset((current) => Object.fromEntries(
@@ -450,10 +520,53 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
               </AlertDialogContent>
             </AlertDialog>
           </>}
+
+          {applyAllProgress ? (
+            <span className="flex items-center gap-2 font-normal">
+              <Loader2Icon className="size-[14px] animate-spin" />
+              {t("applyAllProgress", applyAllProgress)}
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-[6px]"
+                disabled={applyAllStopping}
+                onClick={() => {
+                  applyAllStopRef.current = true;
+                  setApplyAllStopping(true);
+                }}
+              >
+                {applyAllStopping ? t("applyAllStopping") : t("applyAllStop")}
+              </Button>
+            </span>
+          ) : selectedAssets.length === 0 && statusFilter === "pending" && total > 0 && (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button size="sm" variant="outline" className="rounded-[6px]" disabled={loading || isLoading}>
+                  <CheckCheckIcon className="size-[14px]" />
+                  {t("applyAll", { count: total })}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t("applyAllConfirmTitle")}</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t("applyAllConfirmDescription", { count: total })}
+                    {confidenceFilter !== "all" && <> {t("applyAllConfidenceHint")}</>}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t("rejectConfirmCancel")}</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => void handleApplyAll()}>
+                    {t("applyAllConfirm")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
         </div>
         <div className="flex min-w-0 w-full flex-wrap justify-end gap-3 xl:w-auto max-sm:[&>[data-slot=select-trigger]]:w-full">
-          <Select value={contentFilter} onValueChange={changeContent}>
-            <SelectTrigger className="w-fit gap-2 !h-8 rounded-md" aria-label={tm("reviewContent")}><SelectValue /></SelectTrigger>
+          <Select value={contentFilter} onValueChange={changeContent} disabled={applyAllProgress !== null}>
+            <SelectTrigger className="min-w-32 w-fit !h-8 rounded-[6px]" aria-label={tm("reviewContent")}><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{tm("allContent")}</SelectItem>
               <SelectItem value="tags">{tm("onlyTags")}</SelectItem>
@@ -465,6 +578,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
           <Select
             value={statusFilter}
             onValueChange={value => changeStatus(value as ReviewStatus)}
+            disabled={applyAllProgress !== null}
           >
             <SelectTrigger className="min-w-32 w-fit !h-8 rounded-[6px]">
               <SelectValue placeholder={t("allStatuses")} />
@@ -485,6 +599,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
               setCurrentPage(1);
               refreshDataWithFilters(1, statusFilter, newConfidence, searchQuery, timeFilter);
             }}
+            disabled={applyAllProgress !== null}
           >
             <SelectTrigger className="min-w-32 w-fit !h-8 rounded-[6px]">
               <SelectValue placeholder={t("allConfidence")} />
@@ -505,6 +620,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
               setCurrentPage(1);
               refreshDataWithFilters(1, statusFilter, confidenceFilter, searchQuery, newTime);
             }}
+            disabled={applyAllProgress !== null}
           >
             <SelectTrigger className="min-w-32 w-fit !h-8 rounded-[6px]">
               <SelectValue placeholder={t("taggingInitiatedTime")} />
@@ -522,6 +638,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
             <Input
               placeholder={t("searchPlaceholder")}
               value={searchQuery}
+              disabled={applyAllProgress !== null}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {

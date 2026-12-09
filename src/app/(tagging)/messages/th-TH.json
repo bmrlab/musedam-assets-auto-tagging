@@ -660,7 +660,16 @@
       "itemsPerPage": "{count} รายการ/หน้า",
       "itemsUnit": "รายการ",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} รายการถูกสมาชิกคนอื่นนำไปใช้แล้ว"
+      "batchAppliedByOthers": ", {count} รายการถูกสมาชิกคนอื่นนำไปใช้แล้ว",
+      "applyAll": "ใช้ทั้งหมด ({count})",
+      "applyAllConfirmTitle": "ใช้ทั้งหมด",
+      "applyAllConfirmDescription": "ผลลัพธ์ที่รอตรวจสอบทั้งหมดของสื่อ {count} รายการที่ตรงกับตัวกรองปัจจุบันจะถูกเพิ่มลงในสื่อ ผลลัพธ์ที่สร้างหลังยืนยันจะไม่รวมอยู่ด้วย ไม่สามารถยกเลิกแบบกลุ่มได้ โปรดเปิดหน้านี้ไว้ระหว่างดำเนินการ และหยุดได้ทุกเมื่อ",
+      "applyAllConfidenceHint": "กำลังใช้ตัวกรองความมั่นใจ: ผลลัพธ์ที่รอตรวจสอบในระดับความมั่นใจอื่นของสื่อที่ตรงกันจะถูกเพิ่มด้วย",
+      "applyAllConfirm": "ใช้",
+      "applyAllProgress": "กำลังใช้ {done} / {total}",
+      "applyAllStop": "หยุด",
+      "applyAllStopping": "กำลังหยุด...",
+      "applyAllStopped": "หยุดแล้วหลังจากประมวลผลสื่อ {count} รายการ ส่วนที่เหลือยังรอตรวจสอบ"
     },
     "Access": {
       "roleAndPermissions": "บทบาทและสิทธิ์",

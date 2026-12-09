@@ -289,7 +289,16 @@
       "tooltipRemove": "हटाएँ",
       "totalItems": "कुल {total} वस्तुएँ",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} पहले ही किसी अन्य सदस्य द्वारा लागू किए गए"
+      "batchAppliedByOthers": ", {count} पहले ही किसी अन्य सदस्य द्वारा लागू किए गए",
+      "applyAll": "सभी लागू करें ({count})",
+      "applyAllConfirmTitle": "सभी लागू करें",
+      "applyAllConfirmDescription": "वर्तमान फ़िल्टर से मेल खाने वाले {count} एसेट के सभी लंबित परिणाम एसेट में जोड़े जाएंगे। पुष्टि के बाद बने परिणाम शामिल नहीं होंगे। इसे एक साथ पूर्ववत नहीं किया जा सकता; प्रक्रिया के दौरान यह पेज खुला रखें। आप कभी भी रोक सकते हैं।",
+      "applyAllConfidenceHint": "विश्वास स्तर फ़िल्टर सक्रिय है: मेल खाने वाले एसेट के अन्य विश्वास स्तर वाले लंबित परिणाम भी जोड़े जाएंगे।",
+      "applyAllConfirm": "लागू करें",
+      "applyAllProgress": "लागू हो रहा है {done} / {total}",
+      "applyAllStop": "रोकें",
+      "applyAllStopping": "रोका जा रहा है...",
+      "applyAllStopped": "{count} एसेट संसाधित करने के बाद रोका गया। शेष लंबित हैं।"
     },
     "Settings": {
       "AIRecognition": {

@@ -32,7 +32,8 @@ vi.mock("@/lib/feature-library-server", () => ({
 
 import { GET } from "@/app/(tagging)/api/tagging/queue-status/[queueItemId]/route";
 
-function product(assetProductId: string, confidence: number): TaggingProductBestMatch {
+// 同一检测框只保留最高分商品，独立商品需放在不同检测框
+function product(assetProductId: string, confidence: number, detectionIndex = 0): TaggingProductBestMatch {
   return {
     assetProductId,
     productName: assetProductId,
@@ -42,7 +43,7 @@ function product(assetProductId: string, confidence: number): TaggingProductBest
     generalCategory: "",
     similarity: confidence / 100,
     confidence,
-    detectionIndex: 0,
+    detectionIndex,
     imageSimilarity: confidence / 100,
     descriptionSimilarity: 0,
     recommendedTags: [],
@@ -79,9 +80,9 @@ describe("queue status product tag associations", () => {
       { assetProductId: "headphones", assetTagId: 20, tagPath: ["Headphones"] },
     ]);
     const result = await responseData([
-      product("phone", 92),
-      product("headphones", 60),
-      product("weak", 59),
+      product("phone", 92, 0),
+      product("headphones", 60, 1),
+      product("weak", 59, 2),
     ]);
 
     expect(result.success).toBe(true);

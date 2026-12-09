@@ -998,7 +998,16 @@
       "itemsPerPage": "{count}条/页",
       "itemsUnit": "条",
       "reviewAppliedBy": "处理人 {name}",
-      "batchAppliedByOthers": "，其中 {count} 条已被其他成员应用"
+      "batchAppliedByOthers": "，其中 {count} 条已被其他成员应用",
+      "applyAll": "全部应用（{count}）",
+      "applyAllConfirmTitle": "全部应用",
+      "applyAllConfirmDescription": "将按当前筛选条件，把 {count} 个素材的全部待审核结果添加至素材，点击后新产生的结果不包含在内。添加后无法批量撤销；处理期间请保持页面打开，可随时停止。",
+      "applyAllConfidenceHint": "当前按置信度筛选，命中素材中其他置信度的待审核结果也会一并添加。",
+      "applyAllConfirm": "确认应用",
+      "applyAllProgress": "正在应用 {done} / {total}",
+      "applyAllStop": "停止",
+      "applyAllStopping": "正在停止...",
+      "applyAllStopped": "已停止，本次处理了 {count} 个素材，其余仍为待审核。"
     },
     "Access": {
       "roleAndPermissions": "角色与权限",

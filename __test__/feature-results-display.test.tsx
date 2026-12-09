@@ -63,7 +63,6 @@ function result(overrides: Partial<TaggingResult>): TaggingResult {
     personRecognition: null,
     effectiveTags: [],
     candidateTags: [],
-    strategyAnalysis: [],
     ...overrides,
   };
 }

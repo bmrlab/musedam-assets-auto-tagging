@@ -109,6 +109,27 @@ describe("test page full result pipeline", () => {
     await waitFor(() => expect(screen.getByText(productName)).toBeTruthy());
   });
 
+  it("defaults to team weights and submits page edits without a new team setting", async () => {
+    persist(false, false);
+    const teamSourceWeights = { basicInfo: 2, materializedPath: 0.5, contentAnalysis: 1, tagKeywords: 3 };
+    render(<TestClient teamSourceWeights={teamSourceWeights} />);
+    fireEvent.click(screen.getByRole("button", { name: "startTest" }));
+    await waitFor(() => expect(mocks.start).toHaveBeenLastCalledWith(
+      expect.any(Array), expect.objectContaining({ sourceWeights: teamSourceWeights }),
+    ));
+    await waitFor(() => expect(screen.getByRole("button", { name: "startTest" }).hasAttribute("disabled")).toBe(false));
+
+    const [pathWeight] = screen.getAllByRole("spinbutton");
+    fireEvent.change(pathWeight, { target: { value: "9" } });
+    fireEvent.blur(pathWeight);
+    const edited = { ...teamSourceWeights, materializedPath: 5 };
+    fireEvent.click(screen.getByRole("button", { name: "startTest" }));
+    await waitFor(() => expect(mocks.start).toHaveBeenLastCalledWith(
+      expect.any(Array), expect.objectContaining({ sourceWeights: edited }),
+    ));
+    expect(JSON.parse(sessionStorage.getItem("musedam-tagging-test-page-state")!).sourceWeights).toEqual(edited);
+  });
+
   it("restores the test image mode without starting a new task", () => {
     persist(false, false);
     const saved = JSON.parse(sessionStorage.getItem("musedam-tagging-test-page-state")!);
@@ -153,7 +174,6 @@ describe("test page full result pipeline", () => {
         personRecognition: null,
         effectiveTags: [],
         candidateTags: [],
-        strategyAnalysis: [],
       },
     ];
     sessionStorage.setItem("musedam-tagging-test-page-state", JSON.stringify(saved));

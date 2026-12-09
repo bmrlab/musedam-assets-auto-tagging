@@ -122,11 +122,6 @@ export interface TaggingResult {
     confidence: number;
     score: number;
   }[];
-  strategyAnalysis: {
-    key: string;
-    weight: number;
-    score: number;
-  }[];
 }
 
 interface TaggingResultDisplayProps {

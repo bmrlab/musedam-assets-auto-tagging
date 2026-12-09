@@ -223,7 +223,8 @@ describe("resolveExclusiveSiblingsAcrossSources on 4-level trees", () => {
 
 describe("collectFeatureTagCandidates", () => {
   it("preserves individual product confidence and ignores weak or aggregate candidates", () => {
-    const match = (id: string, confidence: number, tagId: number): TaggingProductBestMatch => ({
+    // 同一检测框只保留最高分商品，独立商品放在不同检测框；默认商品门槛为 60
+    const match = (id: string, confidence: number, tagId: number, detectionIndex = 0): TaggingProductBestMatch => ({
       assetProductId: id,
       productName: id,
       productTypeId: null,
@@ -232,7 +233,7 @@ describe("collectFeatureTagCandidates", () => {
       generalCategory: "",
       similarity: confidence / 100,
       confidence,
-      detectionIndex: 0,
+      detectionIndex,
       imageSimilarity: confidence / 100,
       descriptionSimilarity: 0,
       recommendedTags: [{ assetTagId: tagId, tagPath: [String(tagId)] }],
@@ -240,7 +241,7 @@ describe("collectFeatureTagCandidates", () => {
     const productRecommendation: TaggingProductRecommendation = {
       noConfidentMatch: false,
       bestMatch: match("first", 95, 101),
-      matches: [match("first", 95, 101), match("second", 81, 111), match("weak", 79, 121)],
+      matches: [match("first", 95, 101), match("second", 81, 111, 1), match("weak", 59, 121, 2)],
       recommendedTags: [{ assetTagId: 999, tagPath: ["Unrelated aggregate tag"] }],
     };
     expect(collectFeatureTagCandidates({ productRecommendation })).toEqual([

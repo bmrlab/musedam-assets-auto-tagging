@@ -535,6 +535,30 @@ describe("queued image mode snapshot", () => {
   });
 });
 
+describe("test task source weights", () => {
+  const weights = { basicInfo: 2, materializedPath: 0.5, contentAnalysis: 1, tagKeywords: 3 };
+
+  it("saves test-page weights at enqueue", async () => {
+    vi.useFakeTimers();
+    mocks.create.mockImplementation(async ({ data }) => ({ id: 123, ...data }));
+    const task = await enqueueTaggingTask({ assetObject: { id: 2, teamId: 7, name: "test.jpg", extra: { extension: "jpg" } } as never, taskType: "test", sourceWeights: weights });
+    expect(task.extra).toMatchObject({ sourceWeights: weights });
+  });
+
+  it.each([
+    ["the saved snapshot", weights, weights],
+    ["team settings without a snapshot", undefined, {}],
+  ])("scores test tasks with %s", async (_label, saved, expected) => {
+    await processQueueItem({
+      id: 1, teamId: 7, taskType: "test", assetObjectId: 2, result: {},
+      extra: { ...(saved ? { sourceWeights: saved } : {}), featureClassify: false },
+      assetObject: { id: 2, teamId: 7, slug: "test", name: "a.jpg", materializedPath: "", extra: { extension: "jpg" } },
+      tagsTreeLoader: async () => mocks.tagsTree,
+    } as unknown as Parameters<typeof processQueueItem>[0]);
+    expect(mocks.predict).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ sourceWeights: expected }));
+  });
+});
+
 describe("independent video team image mode", () => {
   it.each([false, true])("keeps saved video mode %s after team settings change", async snapshot => {
     mocks.mode = "llm";

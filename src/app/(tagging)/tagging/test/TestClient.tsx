@@ -9,7 +9,14 @@ import type { FeatureThumbnailImage } from "@/app/(tagging)/tagging/review/featu
 import { AssetThumbnail } from "@/components/AssetThumbnail";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DEFAULT_TAGGING_SETTINGS,
+  SOURCE_WEIGHT_MAX,
+  SOURCE_WEIGHT_MIN,
+  type SourceWeights,
+} from "@/app/(tagging)/types";
 import { AIRecognitionSection } from "../settings/components/AIRecognitionSection";
+import { WeightInput } from "../settings/components/MatchingStrategySection";
 import { FileImageIcon, TagsIcon } from "@/components/ui/icons";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { dispatchMuseDAMClientAction } from "@/embed/message";
@@ -397,6 +404,20 @@ interface PersistedTestPageState {
     contentAnalysis: boolean;
     tagKeywords: boolean;
   };
+  /** null: not adjusted in this tab yet, so the team's current weights apply. */
+  sourceWeights: SourceWeights | null;
+}
+
+function parsePersistedSourceWeights(value: unknown): SourceWeights | null {
+  const weights = value as Partial<Record<keyof SourceWeights, unknown>> | null;
+  const keys = Object.keys(DEFAULT_TAGGING_SETTINGS.sourceWeights) as (keyof SourceWeights)[];
+  return weights &&
+    keys.every((key) => {
+      const weight = weights[key];
+      return typeof weight === "number" && weight >= SOURCE_WEIGHT_MIN && weight <= SOURCE_WEIGHT_MAX;
+    })
+    ? (Object.fromEntries(keys.map((key) => [key, weights[key]])) as SourceWeights)
+    : null;
 }
 
 function loadPersistedTestPageState(): PersistedTestPageState | null {
@@ -432,6 +453,7 @@ function loadPersistedTestPageState(): PersistedTestPageState | null {
         contentAnalysis: parsed.matchingSources?.contentAnalysis ?? true,
         tagKeywords: parsed.matchingSources?.tagKeywords ?? true,
       },
+      sourceWeights: parsePersistedSourceWeights(parsed.sourceWeights),
     };
   } catch {
     return null;
@@ -492,11 +514,16 @@ function formatDurationParts(totalSeconds: number) {
   return { minutes: Math.floor(safe / 60), seconds: safe % 60 };
 }
 
-export default function TestClient() {
+export default function TestClient({
+  teamSourceWeights = DEFAULT_TAGGING_SETTINGS.sourceWeights,
+}: {
+  teamSourceWeights?: SourceWeights;
+}) {
   const t = useTranslations("Tagging.Test");
   const tClient = useTranslations("Tagging.TestClient");
   const tResult = useTranslations("TaggingResultDisplay");
   const tSidebar = useTranslations("Tagging.Sidebar");
+  const tStrategy = useTranslations("Tagging.Settings.MatchingStrategy");
   // Persist URL settings before server actions run; visibility is handled by the result display.
   useFeatureLibraryFeatures();
   const localFileInputRef = useRef<HTMLInputElement>(null);
@@ -541,6 +568,8 @@ export default function TestClient() {
     contentAnalysis: true,
     tagKeywords: true,
   });
+  const [editedSourceWeights, setEditedSourceWeights] = useState<SourceWeights | null>(null);
+  const sourceWeights = editedSourceWeights ?? teamSourceWeights;
 
   // 场景默认配置
   const sceneConfigs = {
@@ -958,33 +987,6 @@ export default function TestClient() {
                   : null,
                 effectiveTags,
                 candidateTags,
-                // 策略分析详情 - 从所有标签的confidenceBySources中提取
-                strategyAnalysis: (() => {
-                  const strategyMap = new Map<string, { weight: number; score: number }>();
-
-                  // 遍历所有标签的confidenceBySources
-                  allTags.forEach((tag: { confidenceBySources?: Record<string, number> }) => {
-                    if (tag.confidenceBySources) {
-                      Object.entries(tag.confidenceBySources).forEach(
-                        ([source, confidence]: [string, number]) => {
-                          if (!strategyMap.has(source)) {
-                            strategyMap.set(source, { weight: 0, score: 0 });
-                          }
-                          const current = strategyMap.get(source)!;
-                          current.weight += confidence;
-                          current.score = Math.max(current.score, confidence * 100); // 转换为百分比
-                        },
-                      );
-                    }
-                  });
-
-                  // 转换为数组格式
-                  return Array.from(strategyMap.entries()).map(([key, value]) => ({
-                    key,
-                    weight: Math.round(value.weight * 100), // 转换为百分比
-                    score: Math.round(value.score),
-                  }));
-                })(),
               };
             });
             setTaggingResults(formattedResults);
@@ -1102,6 +1104,7 @@ export default function TestClient() {
       setFeatureVideoImageMode(persisted.featureVideoImageMode);
       setRecognitionAccuracy(persisted.recognitionAccuracy);
       setMatchingSources(persisted.matchingSources);
+      setEditedSourceWeights(persisted.sourceWeights);
       // Re-read completed results too: older cached display data may have lost features
       // during settings hydration. This only polls saved jobs; it never reruns tagging.
       if (persisted.queueItemIds.length > 0) {
@@ -1132,6 +1135,7 @@ export default function TestClient() {
       featureVideoImageMode,
       recognitionAccuracy,
       matchingSources,
+      sourceWeights: editedSourceWeights,
     });
   }, [
     hydrated,
@@ -1146,6 +1150,7 @@ export default function TestClient() {
     featureVideoImageMode,
     recognitionAccuracy,
     matchingSources,
+    editedSourceWeights,
   ]);
 
   // 结果（新完成或从 sessionStorage 恢复）出现新特征时，一次性批量签名缩略图
@@ -1343,9 +1348,10 @@ export default function TestClient() {
 
       const result = await startTaggingTasksAction(selectedAssets, {
         featureImageMode,
-      featureVideoImageMode,
+        featureVideoImageMode,
         matchingSources,
         recognitionAccuracy,
+        sourceWeights,
       });
 
       if (result.success) {
@@ -1386,7 +1392,7 @@ export default function TestClient() {
     } finally {
       setIsProcessing(false);
     }
-  }, [selectedAssets, matchingSources, recognitionAccuracy, featureImageMode, featureVideoImageMode, beginPollingSession, t]);
+  }, [selectedAssets, matchingSources, recognitionAccuracy, sourceWeights, featureImageMode, featureVideoImageMode, beginPollingSession, t]);
 
   const removeAsset = (assetId: string) => {
     setSelectedAssets((prev) => prev.filter((asset) => asset.id !== assetId));
@@ -1803,7 +1809,7 @@ export default function TestClient() {
           <div className="px-4 py-3 border-b">
             <h3 className="font-medium text-sm">{t("recommendedMatchingStrategy")}</h3>
           </div>
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="p-4 grid grid-cols-1 gap-3">
             {[
               { key: "materializedPath", label: t("pathMatching") },
               { key: "basicInfo", label: t("nameMatching") },
@@ -1826,12 +1832,23 @@ export default function TestClient() {
                     )
                   }
                 />
-                <div className="space-y-1">
+                <div className="min-w-0 flex-1 space-y-1">
                   <h3 className="font-medium text-sm">{label}</h3>
                 </div>
+                <span className="shrink-0 text-xs text-basic-5">{tStrategy("weight")}</span>
+                <WeightInput
+                  value={sourceWeights[key as keyof SourceWeights]}
+                  disabled={!matchingSources[key as keyof typeof matchingSources]}
+                  onCommit={(weight) =>
+                    setEditedSourceWeights({ ...sourceWeights, [key]: weight })
+                  }
+                />
               </div>
             ))}
           </div>
+          <p className="px-4 pb-4 text-xs text-basic-5">
+            {tStrategy("weightHint", { min: SOURCE_WEIGHT_MIN, max: SOURCE_WEIGHT_MAX })}
+          </p>
         </div>
 
 

@@ -51,7 +51,8 @@ describe("product feature identifier binding", () => {
             match("phone", 92, [10]),
             match("headphones", 85, [20], 1),
             match("phone", 90, [10], 2),
-            match("bottle", 79, [30], 3),
+            // 默认商品门槛为 60
+            match("bottle", 59, [30], 3),
           ],
           recommendedTags: [],
         },
@@ -83,7 +84,7 @@ describe("product feature identifier binding", () => {
           matches: [
             match("phone", 92, [10]),
             match("headphones", 80, [10], 1),
-            match("weak", 79, [10], 2),
+            match("weak", 59, [10], 2),
           ],
           recommendedTags: [],
         },

@@ -13,6 +13,7 @@ describe("explicit logo folder inclusion", () => {
     expect(allowsLogoFolderMatch("不论颜色，包含LANEIGE都打上该标签")).toBe(false);
     expect(allowsLogoFolderMatch("不要根据文件夹名称包含品牌来判断")).toBe(false);
   });
+  // 仅凭路径的 Logo 必须命中配置的文件夹规则；其余证据组合只看置信度门槛
   it("preserves the explicit path gate when review thresholds are recomputed", () => {
     const result = {
       brandRecommendation: {
@@ -61,7 +62,19 @@ describe("explicit logo folder inclusion", () => {
 });
 
 
-it("keeps a genuine OCR-only logo accepted when review thresholds are recomputed", () => {
+it("does not gate logos whose path evidence is combined with other evidence", () => {
+  const result = {
+    brandRecommendation: { matches: [], noConfidentMatch: true, bestMatch: null, recommendedTags: [] },
+    featureDecision: { folderMatchedLogoIds: [], decisionInputMode: "text", ocr: { status: "empty", segments: [] },
+      decision: { status: "completed", result: { outcome: "matched", matches: [
+        { candidateId: "logo:other", confidence: 88, evidence: ["path", "retrieval"], reason: "向量召回与路径一致", conflicts: [], specificityLimit: null },
+      ] } },
+    },
+  };
+  expect(rethresholdFeatures(result, { brand: 60, product: 60, ip: 60, person: 60 }).brandRecommendation?.matches?.map(m => m.assetLogoId)).toEqual(["other"]);
+});
+
+it("keeps OCR-only logos that meet the team threshold when review thresholds are recomputed", () => {
   const result = {
     brandRecommendation: { matches: [], noConfidentMatch: true, bestMatch: null, recommendedTags: [] },
     featureDecision: { ocrMatchedLogoIds: ["snow"], decisionInputMode: "text", ocr: { status: "completed", segments: ["Sulwhasoo"] },
@@ -71,5 +84,6 @@ it("keeps a genuine OCR-only logo accepted when review thresholds are recomputed
       ] } },
     },
   };
-  expect(rethresholdFeatures(result, { brand: 60, product: 60, ip: 60, person: 60 }).brandRecommendation?.matches?.map(m => m.assetLogoId)).toEqual(["snow"]);
+  expect(rethresholdFeatures(result, { brand: 60, product: 60, ip: 60, person: 60 }).brandRecommendation?.matches?.map(m => m.assetLogoId)).toEqual(["snow", "other"]);
+  expect(rethresholdFeatures(result, { brand: 93, product: 60, ip: 60, person: 60 }).brandRecommendation?.matches).toEqual([]);
 });

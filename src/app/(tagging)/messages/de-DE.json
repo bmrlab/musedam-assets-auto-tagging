@@ -289,7 +289,16 @@
       "tooltipRemove": "Entfernen",
       "totalItems": "Insgesamt {total} Artikel",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} bereits von einem anderen Mitglied angewendet"
+      "batchAppliedByOthers": ", {count} bereits von einem anderen Mitglied angewendet",
+      "applyAll": "Alle anwenden ({count})",
+      "applyAllConfirmTitle": "Alle anwenden",
+      "applyAllConfirmDescription": "Alle ausstehenden Ergebnisse von {count} Assets, die den aktuellen Filtern entsprechen, werden den Assets hinzugefügt. Nach der Bestätigung entstandene Ergebnisse sind nicht enthalten. Dies lässt sich nicht gesammelt rückgängig machen; lassen Sie diese Seite währenddessen geöffnet. Sie können jederzeit stoppen.",
+      "applyAllConfidenceHint": "Ein Konfidenzfilter ist aktiv: Ausstehende Ergebnisse anderer Konfidenzstufen der gefundenen Assets werden ebenfalls hinzugefügt.",
+      "applyAllConfirm": "Anwenden",
+      "applyAllProgress": "Wird angewendet {done} / {total}",
+      "applyAllStop": "Stoppen",
+      "applyAllStopping": "Wird gestoppt...",
+      "applyAllStopped": "Gestoppt nach {count} verarbeiteten Assets. Die übrigen bleiben ausstehend."
     },
     "Settings": {
       "AIRecognition": {

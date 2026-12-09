@@ -1,6 +1,7 @@
 "use server";
 import { withAuth } from "@/app/(auth)/withAuth";
 import { enqueueTaggingTask } from "@/app/(tagging)/queue";
+import { taggingSettingsSchema, type SourceWeights } from "@/app/(tagging)/types";
 import { isVideoAssetExtension, toFeatureClassificationFlags } from "@/lib/feature-library";
 import { getServerFeatureLibraryFeatures } from "@/lib/feature-library-server";
 import { requestVideoFrames } from "@/lib/media-process/video-frames";
@@ -48,6 +49,7 @@ export async function startTaggingTasksAction(
       tagKeywords: boolean;
     };
     recognitionAccuracy?: "precise" | "balanced" | "broad";
+    sourceWeights?: SourceWeights;
   },
 ): Promise<
   ServerActionResult<{
@@ -63,6 +65,9 @@ export async function startTaggingTasksAction(
       let failedCount = 0;
       const failedAssets: { name: string; reason: string }[] = [];
       const queueItemIds: number[] = [];
+      const sourceWeights = taggingSettingsSchema.shape.sourceWeights
+        .optional()
+        .parse(options?.sourceWeights);
       const featureLibraryFeatures = await getServerFeatureLibraryFeatures();
 
       const team = await prisma.team.findUniqueOrThrow({
@@ -118,6 +123,7 @@ export async function startTaggingTasksAction(
                 assetObject,
                 matchingSources: options?.matchingSources,
                 recognitionAccuracy: options?.recognitionAccuracy,
+                sourceWeights,
                 featureClassify: featureLibraryFeatures.featureLibrary,
                 featureClassifications: toFeatureClassificationFlags(featureLibraryFeatures),
                 taskType: "test",

@@ -914,7 +914,16 @@
       "itemsPerPage": "{count} mục/trang",
       "itemsUnit": "mục",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} đã được thành viên khác áp dụng"
+      "batchAppliedByOthers": ", {count} đã được thành viên khác áp dụng",
+      "applyAll": "Áp dụng tất cả ({count})",
+      "applyAllConfirmTitle": "Áp dụng tất cả",
+      "applyAllConfirmDescription": "Tất cả kết quả đang chờ của {count} tài nguyên khớp bộ lọc hiện tại sẽ được thêm vào tài nguyên. Kết quả tạo sau khi xác nhận không được bao gồm. Không thể hoàn tác hàng loạt; hãy giữ trang này mở trong khi xử lý. Bạn có thể dừng bất cứ lúc nào.",
+      "applyAllConfidenceHint": "Đang bật bộ lọc độ tin cậy: kết quả đang chờ ở các mức độ tin cậy khác của tài nguyên khớp cũng sẽ được thêm.",
+      "applyAllConfirm": "Áp dụng",
+      "applyAllProgress": "Đang áp dụng {done} / {total}",
+      "applyAllStop": "Dừng",
+      "applyAllStopping": "Đang dừng...",
+      "applyAllStopped": "Đã dừng sau khi xử lý {count} tài nguyên. Phần còn lại vẫn đang chờ."
     },
     "Access": {
       "roleAndPermissions": "Vai trò và quyền hạn",

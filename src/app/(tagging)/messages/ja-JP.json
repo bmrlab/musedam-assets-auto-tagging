@@ -289,7 +289,16 @@
       "tooltipRemove": "削除",
       "totalItems": "全部 {total} 件",
       "reviewAppliedBy": "処理者 {name}",
-      "batchAppliedByOthers": "、うち {count} 件は他のメンバーが適用済み"
+      "batchAppliedByOthers": "、うち {count} 件は他のメンバーが適用済み",
+      "applyAll": "すべて適用（{count}）",
+      "applyAllConfirmTitle": "すべて適用",
+      "applyAllConfirmDescription": "現在のフィルター条件に一致する {count} 件の素材の保留中の結果をすべて素材に追加します。確定後に作成された結果は含まれません。一括で元に戻すことはできません。処理中はこのページを開いたままにしてください。いつでも停止できます。",
+      "applyAllConfidenceHint": "信頼度フィルターが有効です。一致した素材の他の信頼度の保留中の結果も一緒に追加されます。",
+      "applyAllConfirm": "適用する",
+      "applyAllProgress": "適用中 {done} / {total}",
+      "applyAllStop": "停止",
+      "applyAllStopping": "停止しています...",
+      "applyAllStopped": "{count} 件の素材を処理した時点で停止しました。残りは保留中のままです。"
     },
     "Settings": {
       "AIRecognition": {

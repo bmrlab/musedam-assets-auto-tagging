@@ -1,4 +1,5 @@
 import { getAuthSession } from "@/app/(auth)/requestAuth";
+import { getTaggingSettings } from "@/app/(tagging)/tagging/settings/lib";
 import { redirect } from "next/navigation";
 import TestClient from "./TestClient";
 
@@ -9,5 +10,6 @@ export default async function TestPage() {
     redirect("/auth/signin");
   }
 
-  return <TestClient />;
+  const { sourceWeights } = await getTaggingSettings(session.team.id);
+  return <TestClient teamSourceWeights={sourceWeights} />;
 }

@@ -2,6 +2,7 @@ import { isTeamTaggingSuspended } from "@/lib/tagging/team-suspension";
 import { hasEnabledTaggingOutput } from "@/musedam/metadata";
 import {
   buildAllowedFolderIdSet,
+  buildSelectedFolderIdSet,
   isAssetInApplicationScope,
 } from "@/app/(tagging)/application-scope";
 import { enqueueTaggingTask } from "@/app/(tagging)/queue";
@@ -43,6 +44,8 @@ const requestSchema = apiFeatureToggleRequestSchema.extend({
     }),
   triggerType: z.enum(["default", "manual", "scheduled"]).optional().default("default"),
   recognitionAccuracy: apiRecognitionAccuracySchema.optional().default("balanced"),
+  // 移动前所在的全部文件夹及其祖先；空数组表示移动前不在任何文件夹。不传时行为不变。
+  previousFolderIds: z.array(z.coerce.bigint().nonnegative()).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -56,6 +59,7 @@ export async function POST(request: NextRequest) {
       matchingSources,
       recognitionAccuracy,
       triggerType,
+      previousFolderIds,
       featureLibrary,
       featureToggle,
       featureBrand,
@@ -179,6 +183,29 @@ export async function POST(request: NextRequest) {
           success: true,
           data: {
             message: `Asset ${musedamAssetId} is not in the selected folders`,
+            queueItemId: null,
+            creditCost: 0,
+            status: null,
+          },
+        },
+        { status: 202 },
+      );
+    }
+
+    // 移动前已在范围内的素材不重置、不补打，避免整夹移动/排序清掉已有审核结果。
+    if (
+      triggerType === "default" &&
+      previousFolderIds &&
+      isAssetInApplicationScope(
+        previousFolderIds.map(String),
+        buildSelectedFolderIdSet(settings.applicationScope),
+      )
+    ) {
+      return NextResponse.json(
+        {
+          success: true,
+          data: {
+            message: `Asset ${musedamAssetId} was already in the selected folders before moving`,
             queueItemId: null,
             creditCost: 0,
             status: null,

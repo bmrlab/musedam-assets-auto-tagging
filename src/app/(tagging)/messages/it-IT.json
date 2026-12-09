@@ -660,7 +660,16 @@
       "itemsPerPage": "{count} elementi/pagina",
       "itemsUnit": "elementi",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} già applicati da un altro membro"
+      "batchAppliedByOthers": ", {count} già applicati da un altro membro",
+      "applyAll": "Applica tutto ({count})",
+      "applyAllConfirmTitle": "Applica tutto",
+      "applyAllConfirmDescription": "Tutti i risultati in sospeso di {count} risorse che corrispondono ai filtri attuali verranno aggiunti alle risorse. I risultati creati dopo la conferma non sono inclusi. L'operazione non può essere annullata in blocco; tieni aperta questa pagina durante l'elaborazione. Puoi interromperla in qualsiasi momento.",
+      "applyAllConfidenceHint": "È attivo un filtro di affidabilità: verranno aggiunti anche i risultati in sospeso con altri livelli di affidabilità delle risorse trovate.",
+      "applyAllConfirm": "Applica",
+      "applyAllProgress": "Applicazione {done} / {total}",
+      "applyAllStop": "Interrompi",
+      "applyAllStopping": "Interruzione...",
+      "applyAllStopped": "Interrotto dopo aver elaborato {count} risorse. Le altre restano in sospeso."
     },
     "Access": {
       "roleAndPermissions": "Ruolo e permessi",

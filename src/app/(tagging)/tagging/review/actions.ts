@@ -21,8 +21,10 @@ import { retrieveTeamCredentials } from "@/musedam/apiKey";
 import {
   batchSyncAssetThumbnails,
   bindFeatureMaterialToMuseDAM,
+  bindFeatureMaterialsToMuseDAM,
   getFeatureByAssetFromMuseDAM,
   setAssetTagsToMuseDAM,
+  setAssetsTagsItemsToMuseDAM,
   syncSingleAssetFromMuseDAM,
 } from "@/musedam/assets";
 import { requestMuseDAMAPI } from "@/musedam/lib";
@@ -236,6 +238,8 @@ export async function fetchAssetsWithAuditItems(
   windowOffset: number = 0,
   windowLimit?: number,
   content: "all" | "tags" | "features" = "all",
+  /** ISO time; only audit items created at or before it are listed. */
+  createdBefore?: string,
 ): Promise<
   ServerActionResult<{
     assets: AssetWithAuditItemsBatch[];
@@ -353,14 +357,19 @@ export async function fetchAssetsWithAuditItems(
 
         conditions.push(Prisma.sql`q."createdAt" >= ${startDate}`);
       }
+      if (createdBefore !== undefined) {
+        const cutoff = new Date(createdBefore);
+        if (Number.isNaN(cutoff.getTime())) throw new Error("Invalid createdBefore");
+        conditions.push(Prisma.sql`a."createdAt" <= ${cutoff}`);
+      }
 
       // 见 dashboard/actions.ts：整条 SQL 用 Prisma.sql 拼好后再传给 $queryRaw
       const whereSql = Prisma.join(conditions, " AND ");
       const reviewItems = Prisma.sql`WITH review_items AS (
-        SELECT "teamId", "assetObjectId", "queueItemId", "status", "score", "leafTagId", "tagPath", false AS "isMetadata"
+        SELECT "teamId", "assetObjectId", "queueItemId", "status", "score", "leafTagId", "tagPath", false AS "isMetadata", "createdAt"
         FROM "TaggingAuditItem" WHERE "teamId" = ${teamId}
         UNION ALL
-        SELECT "teamId", "assetObjectId", "queueItemId", "status", ("prediction"->>'score')::integer AS "score", NULL::integer AS "leafTagId", '[]'::jsonb AS "tagPath", true AS "isMetadata"
+        SELECT "teamId", "assetObjectId", "queueItemId", "status", ("prediction"->>'score')::integer AS "score", NULL::integer AS "leafTagId", '[]'::jsonb AS "tagPath", true AS "isMetadata", "createdAt"
         FROM "MetadataAuditItem" WHERE "teamId" = ${teamId}
       )`;
       const [[{ count }], pageRows] = await Promise.all([
@@ -1299,7 +1308,24 @@ export async function batchApproveAuditItemsAction({
           )
         ).map((feature) => [featureKey(feature.featureType, feature.id), feature]),
       );
-      // 按资产分组处理
+      type ReadyWrite = {
+        assetObject: (typeof assetRefs)[number];
+        musedamAssetId: MuseDAMID;
+        musedamTagIds: MuseDAMID[];
+        selectedFeatures: ReturnType<typeof mergeManualReviewFeatures>;
+        manualFeatures: ReturnType<typeof mergeManualReviewFeatures>;
+        validatedManualTagIds: number[];
+        approvedAssetTags: Array<{ id: number; slug: string | null }>;
+        finalAssetAuditItems: typeof auditItems;
+        filteredOutAuditItems: typeof auditItems;
+        currentGroups: Array<{
+          queueItem: NonNullable<(typeof auditItems)[number]["queueItem"]>;
+          taggingAuditItems: typeof auditItems;
+        }>;
+      };
+      const readyWrites: ReadyWrite[] = [];
+
+      // 先校验并凑齐待写入项，再一次批量写 MuseDAM，避免每个素材多次往返
       for (const assetObject of assetRefs) {
         if (!existingMuseDAMAssetIds.has(assetObject.musedamAssetId.toString())) {
           deletedCount++;
@@ -1449,44 +1475,56 @@ export async function batchApproveAuditItemsAction({
           new Set(approvedAssetTags.map((tag) => slugToId("assetTag", tag.slug!))),
         );
 
-        try {
-          if (musedamTagIds.length > 0 || !append) {
-            await setAssetTagsToMuseDAM({ musedamAssetId, musedamTagIds, team, append });
-          }
-          for (const feature of selectedFeatures) {
-            const bound = await bindFeatureMaterialToMuseDAM({
-              team,
-              materialId: Number(musedamAssetId.toString()),
-              identifierId: feature.id,
-            });
-            if (!bound) throw new Error("Failed to bind feature to asset");
-          }
+        readyWrites.push({
+          assetObject,
+          musedamAssetId,
+          musedamTagIds,
+          selectedFeatures,
+          manualFeatures,
+          validatedManualTagIds,
+          approvedAssetTags,
+          finalAssetAuditItems,
+          filteredOutAuditItems,
+          currentGroups,
+        });
+      }
 
-          // 从 MuseDAM 获取更新后的素材标签并同步到本地数据库
-          const { apiKey: musedamTeamApiKey } = await retrieveTeamCredentials({ team });
-          const assets = await requestMuseDAMAPI<{ id: MuseDAMID }[]>("/api/muse/assets-by-ids", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${musedamTeamApiKey}`,
-            },
-            body: [musedamAssetId],
-          });
+      const museFailedIds = new Set<string>();
+      try {
+        const tagItems = readyWrites
+          .filter((write) => write.musedamTagIds.length > 0 || !append)
+          .map(({ musedamAssetId, musedamTagIds }) => ({ musedamAssetId, musedamTagIds }));
+        for (const id of await setAssetsTagsItemsToMuseDAM({ team, append, items: tagItems })) {
+          museFailedIds.add(id.toString());
+        }
+        const featureItems = readyWrites.flatMap(({ musedamAssetId, selectedFeatures }) =>
+          selectedFeatures.map((feature) => ({
+            materialId: Number(musedamAssetId.toString()),
+            identifierId: feature.id,
+          })),
+        );
+        for (const materialId of await bindFeatureMaterialsToMuseDAM({ team, items: featureItems })) {
+          museFailedIds.add(String(materialId));
+        }
+      } catch (error) {
+        console.error("批量设置素材标签或绑定素材特征失败:", error);
+        failedCount += readyWrites.length;
+        readyWrites.length = 0;
+      }
 
-          if (assets && assets.length > 0) {
-            const musedamAsset = assets[0] as {
-              id: MuseDAMID;
-              tags: { id: MuseDAMID; name: string }[] | null;
-            };
-            const tags = await buildAssetObjectTags(musedamAsset.tags ?? []);
-
-            // 更新本地素材的 tags 字段
-            await prisma.assetObject.update({
-              where: { id: assetObject.id },
-              data: { tags },
-            });
-          }
-        } catch (error) {
-          console.error("设置素材标签或绑定素材特征失败:", error);
+      for (const write of readyWrites) {
+        const {
+          assetObject,
+          musedamAssetId,
+          selectedFeatures,
+          manualFeatures,
+          validatedManualTagIds,
+          approvedAssetTags,
+          finalAssetAuditItems,
+          filteredOutAuditItems,
+          currentGroups,
+        } = write;
+        if (museFailedIds.has(musedamAssetId.toString())) {
           failedCount++;
           continue;
         }

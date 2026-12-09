@@ -18,7 +18,7 @@ interface MatchingStrategySectionProps {
   onWeightChange: (source: keyof SourceWeights, weight: number) => void;
 }
 
-function WeightInput({
+export function WeightInput({
   value,
   disabled,
   onCommit,

@@ -289,7 +289,16 @@
       "tooltipRemove": "제거",
       "totalItems": "총 {total} 항목",
       "reviewAppliedBy": "처리자 {name}",
-      "batchAppliedByOthers": ", 그중 {count}개는 다른 멤버가 적용함"
+      "batchAppliedByOthers": ", 그중 {count}개는 다른 멤버가 적용함",
+      "applyAll": "모두 적용 ({count})",
+      "applyAllConfirmTitle": "모두 적용",
+      "applyAllConfirmDescription": "현재 필터와 일치하는 {count}개 소재의 모든 대기 중인 결과를 소재에 추가합니다. 확인 후 생성된 결과는 포함되지 않습니다. 일괄 취소할 수 없으며, 처리 중에는 이 페이지를 열어 두세요. 언제든지 중지할 수 있습니다.",
+      "applyAllConfidenceHint": "신뢰도 필터가 적용되어 있습니다. 일치한 소재의 다른 신뢰도 대기 결과도 함께 추가됩니다.",
+      "applyAllConfirm": "적용",
+      "applyAllProgress": "적용 중 {done} / {total}",
+      "applyAllStop": "중지",
+      "applyAllStopping": "중지하는 중...",
+      "applyAllStopped": "소재 {count}개를 처리한 뒤 중지했습니다. 나머지는 대기 중으로 남아 있습니다."
     },
     "Settings": {
       "AIRecognition": {

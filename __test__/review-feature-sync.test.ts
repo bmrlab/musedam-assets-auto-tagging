@@ -55,6 +55,37 @@ vi.mock("@/lib/feature-library-server", () => ({
 vi.mock("@/musedam/assets", () => ({
   bindFeatureMaterialToMuseDAM: mocks.bind,
   setAssetTagsToMuseDAM: mocks.setTags,
+  setAssetsTagsItemsToMuseDAM: async ({
+    items,
+    append,
+    team,
+  }: {
+    items: Array<{ musedamAssetId: unknown; musedamTagIds: unknown }>;
+    append: boolean;
+    team: unknown;
+  }) => {
+    for (const item of items) {
+      await mocks.setTags({
+        musedamAssetId: item.musedamAssetId,
+        musedamTagIds: item.musedamTagIds,
+        append,
+        team,
+      });
+    }
+    return [];
+  },
+  bindFeatureMaterialsToMuseDAM: async ({
+    items,
+    team,
+  }: {
+    items: Array<{ identifierId: string; materialId: number }>;
+    team: unknown;
+  }) => {
+    for (const item of items) {
+      await mocks.bind({ team, identifierId: item.identifierId, materialId: item.materialId });
+    }
+    return [];
+  },
   syncSingleAssetFromMuseDAM: mocks.syncAsset,
   batchSyncAssetThumbnails: async () => undefined,
   getFeatureByAssetFromMuseDAM: async () => [],
@@ -422,6 +453,19 @@ describe("review feature synchronization", () => {
       if (content === "features") expect(query.sql).toContain(`q."extra"->'featureReview'->'scoped'`);
       else expect(query.sql).toContain('jsonb_array_length(a."tagPath") > 0');
     }
+  });
+  it("limits count and page SQL to audit items created before the apply-all cutoff", async () => {
+    const cutoff = "2026-12-09T14:00:00.000Z";
+    await fetchAssetsWithAuditItems(1, 100, "pending", undefined, undefined, undefined, 0, 100, "all", cutoff);
+    for (const [query] of mocks.prisma.$queryRaw.mock.calls.slice(0, 2)) {
+      expect(query.sql).toContain('a."createdAt" <= ');
+      expect(query.values).toContainEqual(new Date(cutoff));
+    }
+  });
+  it("rejects an invalid apply-all cutoff without querying", async () => {
+    const response = await fetchAssetsWithAuditItems(1, 100, "pending", undefined, undefined, undefined, 0, 100, "all", "not-a-date");
+    expect(response.success).toBe(false);
+    expect(mocks.prisma.$queryRaw).not.toHaveBeenCalled();
   });
   it("reviews only tags and retains an independent pending feature carrier", async () => {
     Object.assign(audits[0], { leafTagId: 10, tagPath: ["Tag"], queueItemId: 1 });

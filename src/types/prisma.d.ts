@@ -107,7 +107,7 @@ declare module "@/prisma/client" {
       tagKeywords: boolean;
     };
     recognitionAccuracy: "precise" | "balanced" | "broad";
-    /** 本次计分使用的各匹配来源权重倍数（来自团队设置） */
+    /** 本次计分使用的各匹配来源权重倍数；测试任务入队时保存测试页权重，其余任务来自团队设置 */
     sourceWeights: {
       basicInfo: number;
       materializedPath: number;

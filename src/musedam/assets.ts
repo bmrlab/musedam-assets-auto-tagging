@@ -367,6 +367,32 @@ export async function setAssetTagsToMuseDAM({
   return result;
 }
 
+/** Per-asset tag write; returns failed MuseDAM asset ids. Max 50 items per call. */
+export async function setAssetsTagsItemsToMuseDAM({
+  team,
+  append,
+  items,
+}: {
+  team: { id: number; slug: string };
+  append: boolean;
+  items: Array<{ musedamAssetId: MuseDAMID; musedamTagIds: MuseDAMID[] }>;
+}): Promise<MuseDAMID[]> {
+  if (items.length === 0) return [];
+  const { apiKey: musedamTeamApiKey } = await retrieveTeamCredentials({ team });
+  const failed = await requestMuseDAMAPI<Array<string | number>>("/api/muse/set-assets-tags-items", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${musedamTeamApiKey}` },
+    body: {
+      remove: !append,
+      items: items.map(({ musedamAssetId, musedamTagIds }) => ({
+        assetId: Number(musedamAssetId.toString()),
+        tagIds: musedamTagIds.map((id) => Number(id.toString())),
+      })),
+    },
+  });
+  return (failed ?? []).map((id) => MuseDAMID.from(id));
+}
+
 export async function bindFeatureMaterialToMuseDAM({
   team,
   identifierId,
@@ -388,6 +414,24 @@ export async function bindFeatureMaterialToMuseDAM({
     },
     body,
   });
+}
+
+/** Batch feature binds; returns failed MuseDAM material ids. Max 50 items per call. */
+export async function bindFeatureMaterialsToMuseDAM({
+  team,
+  items,
+}: {
+  team: { id: number; slug: string };
+  items: Array<{ identifierId: string; materialId: number }>;
+}): Promise<number[]> {
+  if (items.length === 0) return [];
+  const { apiKey: musedamTeamApiKey } = await retrieveTeamCredentials({ team });
+  const failed = await requestMuseDAMAPI<Array<string | number>>("/api/muse/bind-feature-materials", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${musedamTeamApiKey}` },
+    body: { items },
+  });
+  return (failed ?? []).map((id) => Number(id));
 }
 
 /**

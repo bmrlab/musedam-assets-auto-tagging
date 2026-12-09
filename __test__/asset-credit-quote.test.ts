@@ -14,12 +14,13 @@ beforeEach(() => {
 describe("read-only asset quotation metadata", () => {
   it("maps duration in milliseconds by ID regardless of response order", async () => {
     mocks.request.mockResolvedValue([
-      { id: "2", extension: "mp4", duration: 5000 },
+      { id: "2", extension: "mp4", duration: 5000, parentIds: [20] },
       { id: "1", name: "image.jpg", extension: "jpg", duration: null },
     ]);
+    // id/parentIds 供报价接口按应用范围过滤
     expect(await fetchAssetCreditInputs({ id: 7, slug: "t/7" }, [BigInt(1), BigInt(2)])).toEqual([
-      { name: "image.jpg", extra: { extension: "jpg", duration: null } },
-      { name: undefined, extra: { extension: "mp4", duration: 5000 } },
+      { id: "1", name: "image.jpg", parentIds: undefined, extra: { extension: "jpg", duration: null } },
+      { id: "2", name: undefined, parentIds: ["20"], extra: { extension: "mp4", duration: 5000 } },
     ]);
     expect(mocks.request).toHaveBeenCalledTimes(1);
     expect(mocks.request).toHaveBeenCalledWith(

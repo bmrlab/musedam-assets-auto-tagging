@@ -8,10 +8,9 @@ const mocks = vi.hoisted(() => ({
   isAdmin: vi.fn(),
   relink: vi.fn(),
 }));
-vi.mock("@/app/(auth)/authOptions", () => ({ default: {} }));
+vi.mock("@/app/(auth)/requestAuth", () => ({ getAuthSession: mocks.session }));
 vi.mock("@/app/(auth)/lib", () => ({ checkUserPermission: mocks.permission }));
 vi.mock("@/lib/admin", () => ({ isAdminUserSlug: mocks.isAdmin }));
-vi.mock("next-auth", () => ({ getServerSession: mocks.session }));
 vi.mock("@/lib/logging", () => ({ rootLogger: { error: vi.fn() } }));
 vi.mock("@/lib/tagging/relink-feature-tags", () => ({ relinkFeatureTags: mocks.relink }));
 const request = (body: unknown) =>

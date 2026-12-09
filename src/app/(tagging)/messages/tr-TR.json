@@ -914,7 +914,16 @@
       "itemsPerPage": "{count} öğe/sayfa",
       "itemsUnit": "öğe",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} başka bir üye tarafından uygulanmış"
+      "batchAppliedByOthers": ", {count} başka bir üye tarafından uygulanmış",
+      "applyAll": "Tümünü uygula ({count})",
+      "applyAllConfirmTitle": "Tümünü uygula",
+      "applyAllConfirmDescription": "Geçerli filtrelerle eşleşen {count} varlığın bekleyen tüm sonuçları varlıklara eklenecek. Onaydan sonra oluşan sonuçlar dahil edilmez. Bu işlem toplu olarak geri alınamaz; işlem sürerken bu sayfayı açık tutun. İstediğiniz zaman durdurabilirsiniz.",
+      "applyAllConfidenceHint": "Bir güven filtresi etkin: eşleşen varlıkların diğer güven düzeylerindeki bekleyen sonuçları da eklenecek.",
+      "applyAllConfirm": "Uygula",
+      "applyAllProgress": "Uygulanıyor {done} / {total}",
+      "applyAllStop": "Durdur",
+      "applyAllStopping": "Durduruluyor...",
+      "applyAllStopped": "{count} varlık işlendikten sonra durduruldu. Kalanlar beklemede."
     },
     "Access": {
       "roleAndPermissions": "Rol ve İzinler",

@@ -64,14 +64,8 @@ beforeEach(() => {
   mocks.product.findFirst.mockResolvedValue(productFixture());
   mocks.prepareSquare.mockResolvedValue(Buffer.from("normalized-square-png"));
   mocks.predictCategory.mockResolvedValue({ object: { general_category: "bottle" } });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue({
-      ok: true,
-      headers: new Headers(),
-      arrayBuffer: async () => new Uint8Array([1, 2]).buffer,
-    }),
-  );
+  // 图片按流读取并限制大小，mock 需要带 body 的真实 Response
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(new Uint8Array([1, 2]))));
 });
 afterEach(() => vi.unstubAllGlobals());
 

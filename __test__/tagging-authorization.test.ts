@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   syncAsset: vi.fn(),
   enqueue: vi.fn(),
   scope: vi.fn(),
+  selected: vi.fn(),
   inScope: vi.fn(),
   findTask: vi.fn(),
   findTasks: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock("@/app/(tagging)/tagging/settings/lib", () => ({ getTaggingSettings: moc
 vi.mock("@/musedam/assets", () => ({ syncSingleAssetFromMuseDAM: mocks.syncAsset }));
 vi.mock("@/app/(tagging)/application-scope", () => ({
   buildAllowedFolderIdSet: mocks.scope,
+  buildSelectedFolderIdSet: mocks.selected,
   isAssetInApplicationScope: mocks.inScope,
 }));
 
@@ -238,4 +240,55 @@ it.each([false, true])("uses video image mode %s for video enqueue and response 
   // 视频关闭图像模式时按每素材 1 点计费，不再按时长计帧。
   expect((await (await single(request())).json()).data.creditCost).toBe(enabled ? 6 : 1);
   expect(mocks.enqueue).toHaveBeenCalledWith(expect.objectContaining({ featureImageMode: enabled }));
+});
+
+describe("single tagging previousFolderIds", () => {
+  const selectedSet = new Set(["10"]);
+  const currentSet = new Set(["10", "30"]);
+  const moveRequest = (previousFolderIds: unknown, triggerType = "default") =>
+    new NextRequest("https://example.test/api/tagging/predict-asset-tag", {
+      method: "POST",
+      body: JSON.stringify({ teamId: "158057", assetId: "123", triggerType, previousFolderIds }),
+    });
+
+  beforeEach(() => {
+    mocks.scope.mockResolvedValue(currentSet);
+    mocks.selected.mockReturnValue(selectedSet);
+    mocks.syncAsset.mockResolvedValue({ assetObject: { id: 7, teamId: 42 }, musedamAsset: { parentIds: ["30"] } });
+    mocks.inScope.mockImplementation((ids: string[], allowed: Set<string>) => ids.some((id) => allowed.has(String(id))));
+  });
+
+  it("skips assets that were already in scope before moving, without touching the existing task", async () => {
+    mocks.findTask.mockResolvedValue({ id: 12, status: "completed" });
+    const response = await single(moveRequest(["10", "30"]));
+    expect(response.status).toBe(202);
+    expect((await response.json()).data).toMatchObject({ queueItemId: null, creditCost: 0 });
+    expect(mocks.findTask).not.toHaveBeenCalled();
+    expect(mocks.updateTask).not.toHaveBeenCalled();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("resets a completed task when the asset moves into scope", async () => {
+    mocks.findTask.mockResolvedValue({ id: 12, status: "completed", extra: {} });
+    mocks.transaction.mockResolvedValue([]);
+    const data = (await (await single(moveRequest(["5", "30"]))).json()).data;
+    expect(data).toMatchObject({ queueItemId: null, creditCost: 0 });
+    expect(mocks.updateTask).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 12 } }));
+  });
+
+  it("enqueues an asset moved in from no folder", async () => {
+    expect((await (await single(moveRequest([]))).json()).data).toMatchObject({ queueItemId: 99 });
+  });
+
+  it("skips assets that are out of scope after moving", async () => {
+    mocks.syncAsset.mockResolvedValue({ assetObject: { id: 7, teamId: 42 }, musedamAsset: { parentIds: ["99"] } });
+    expect((await (await single(moveRequest(["5"]))).json()).data).toMatchObject({ queueItemId: null });
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(mocks.updateTask).not.toHaveBeenCalled();
+  });
+
+  it("ignores previousFolderIds for manual tagging", async () => {
+    await single(moveRequest(["10"], "manual"));
+    expect(mocks.enqueue).toHaveBeenCalled();
+  });
 });

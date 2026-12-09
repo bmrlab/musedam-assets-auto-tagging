@@ -9,6 +9,7 @@ vi.mock("@/musedam/assets", () => ({
 
 import {
   buildAllowedFolderIdSet,
+  buildSelectedFolderIdSet,
   isAssetInApplicationScope,
 } from "@/app/(tagging)/application-scope";
 import { idToSlug } from "@/lib/slug";
@@ -57,6 +58,26 @@ describe("buildAllowedFolderIdSet", () => {
     });
     expect(allowed?.size).toBe(0);
     expect(fetchMuseDAMFolderSubIds).not.toHaveBeenCalled();
+  });
+});
+
+describe("buildSelectedFolderIdSet", () => {
+  it("contains only the selected folders, so a folder moved into scope is not counted as previously in scope", () => {
+    const selected = buildSelectedFolderIdSet({
+      scopeType: "specific",
+      selectedFolders: [{ slug: folderSlug(10), name: "A" }],
+    });
+    expect([...selected!]).toEqual(["10"]);
+    // 移动前：F(30) 在范围外的 P(5) 下；移动后 F 已是 10 的子目录，但移动前祖先链不含 10。
+    expect(isAssetInApplicationScope(["5", "30"], selected)).toBe(false);
+    expect(isAssetInApplicationScope(["10", "30"], selected)).toBe(true);
+  });
+
+  it("returns null for scopeType all; unfiled assets are still out of scope", () => {
+    const selected = buildSelectedFolderIdSet({ scopeType: "all", selectedFolders: [] });
+    expect(selected).toBeNull();
+    expect(isAssetInApplicationScope([], selected)).toBe(false);
+    expect(isAssetInApplicationScope(["30"], selected)).toBe(true);
   });
 });
 

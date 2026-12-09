@@ -235,7 +235,10 @@ describe("review feature visibility during settings hydration", () => {
     if (contentScope === "all") expect(screen.getByText("Historical tag")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "addFeatureManually" })).toHaveLength(1);
     const historicalPanel = screen.getByText("Historical brand").closest(".space-y-2")!;
-    expect(within(historicalPanel as HTMLElement).queryByRole("button")).toBeNull();
+    // 历史结果只读：仅允许查看证据，不提供排除/恢复等操作
+    const historicalActions = within(historicalPanel as HTMLElement).queryAllByRole("button")
+      .filter((button) => !button.getAttribute("aria-label")?.startsWith("evidence "));
+    expect(historicalActions).toEqual([]);
     if (contentScope === "features") {
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "add" })); });
       expect(reviewScopedAssetsAction).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -314,7 +317,8 @@ describe("review feature visibility during settings hydration", () => {
     data.featureThumbnails["product:candidate"] = { signedUrl: "https://example.com/cream.jpg", signedUrlExpiresAt: Date.now() + 600000 };
     render(<ReviewItem {...data} />);
     const card = screen.getByText("Candidate cream").closest(".border")!;
-    expect(card.textContent).toContain(`${confidence}%`);
+    // 置信度按档位展示：≥95 high，≥90 medium，其余 low
+    expect(card.textContent).toContain(confidence >= 95 ? "high" : confidence >= 90 ? "medium" : "low");
     expect(card.className).toContain(confidence >= 95 ? "bg-primary-1" : confidence >= 90 ? "bg-[#F6FFED]" : "bg-[#FFF7E6]");
     expect(screen.getByAltText("Candidate cream").getAttribute("src")).toBe("https://example.com/cream.jpg");
     fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "tooltipRemove" }));

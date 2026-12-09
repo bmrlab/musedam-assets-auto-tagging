@@ -914,7 +914,16 @@
       "itemsPerPage": "{count} elementów/strona",
       "itemsUnit": "elementy",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} już zastosowane przez innego członka"
+      "batchAppliedByOthers": ", {count} już zastosowane przez innego członka",
+      "applyAll": "Zastosuj wszystko ({count})",
+      "applyAllConfirmTitle": "Zastosuj wszystko",
+      "applyAllConfirmDescription": "Wszystkie oczekujące wyniki {count} zasobów pasujących do bieżących filtrów zostaną dodane do zasobów. Wyniki utworzone po potwierdzeniu nie są uwzględniane. Nie można tego cofnąć zbiorczo; pozostaw tę stronę otwartą podczas przetwarzania. Możesz zatrzymać w dowolnym momencie.",
+      "applyAllConfidenceHint": "Aktywny jest filtr pewności: oczekujące wyniki o innych poziomach pewności dla pasujących zasobów również zostaną dodane.",
+      "applyAllConfirm": "Zastosuj",
+      "applyAllProgress": "Stosowanie {done} / {total}",
+      "applyAllStop": "Zatrzymaj",
+      "applyAllStopping": "Zatrzymywanie...",
+      "applyAllStopped": "Zatrzymano po przetworzeniu {count} zasobów. Pozostałe nadal oczekują."
     },
     "Access": {
       "roleAndPermissions": "Rola i uprawnienia",

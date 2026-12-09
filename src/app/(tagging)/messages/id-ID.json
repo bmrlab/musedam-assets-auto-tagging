@@ -955,7 +955,16 @@
       "itemsPerPage": "{count} item/halaman",
       "itemsUnit": "item",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} sudah diterapkan oleh anggota lain"
+      "batchAppliedByOthers": ", {count} sudah diterapkan oleh anggota lain",
+      "applyAll": "Terapkan semua ({count})",
+      "applyAllConfirmTitle": "Terapkan semua",
+      "applyAllConfirmDescription": "Semua hasil tertunda dari {count} aset yang cocok dengan filter saat ini akan ditambahkan ke aset. Hasil yang dibuat setelah konfirmasi tidak disertakan. Tindakan ini tidak dapat dibatalkan secara massal; biarkan halaman ini terbuka selama proses berjalan. Anda dapat menghentikannya kapan saja.",
+      "applyAllConfidenceHint": "Filter kepercayaan sedang aktif: hasil tertunda dengan tingkat kepercayaan lain pada aset yang cocok juga akan ditambahkan.",
+      "applyAllConfirm": "Terapkan",
+      "applyAllProgress": "Menerapkan {done} / {total}",
+      "applyAllStop": "Hentikan",
+      "applyAllStopping": "Menghentikan...",
+      "applyAllStopped": "Dihentikan setelah memproses {count} aset. Sisanya tetap tertunda."
     },
     "Access": {
       "roleAndPermissions": "Peran & Izin",

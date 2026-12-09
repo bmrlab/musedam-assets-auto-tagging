@@ -10,7 +10,7 @@
 - 翻译使用 `TRANSLATION_SERVICE_MODEL`，直接调用 `OPENAI_BASE_URL/chat/completions` 并使用 `OPENAI_API_KEY`。
 - 商品、Logo、IP 分类开发页和检测调试页默认使用异步检测；仅当 `DETECTION_DEBUG_SYNC=true` 时使用同步检测。
 - 自动打标需要模型/embedding 配置、对象存储及 MuseDAM 凭据。需要独立队列消费者时另开终端执行 `pnpm queue-processor`；同时核对 EMBEDDED_QUEUE_SCHEDULER 和 README，避免重复启动调度器。
-- 商品、Logo、IP 默认使用新增 LLM 决策：配置 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`FEATURE_DECISION_MODEL` 和 `OCR_MODEL`（未设置 OCR 模型时禁用 OCR）。二者直接调用同一网关，不经过 `LLM_PROVIDER` 路由；决策模式、5 分钟调用超时和输出 token 上限统一在 `src/lib/feature-decision/config.ts` 定义；修改模式常量为 `"legacy"` 可切回旧算法。目前记录 token 用量，费用保留为 `null`。开发分类页的「图像模式」默认关闭，关闭时仍运行 OCR/LLM 决策，仅决策请求改为纯文本；页面支持两种输入模式的结果与 token 对比。真实打标队列（含 `tagging/review` 与 `tagging/test` 产生的任务）按团队 `TeamConfig` 的 `featureImageMode` 设置发送图像证据，默认关闭；设置页可按团队开启，不再使用 `DECISION_LLM_IMAGE_USE` 控制真实队列。决策应返回合理的低置信度预测或多个可能选项，不再输出 `ambiguous`；只有全部候选明显无关时使用 `no_match`，预测展示与自动应用阈值独立。完整 LLM 决策仅按团队置信度门槛筛选，conflicts/specificityLimit 作为诊断说明，不生成只读候选；待审核特征统一支持排除/恢复；商品额外按来源区域只保留最高分身份，其他商品候选从最终结果移除，不转为只读候选。
+- 商品、Logo、IP 默认使用新增 LLM 决策：配置 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`FEATURE_DECISION_MODEL` 和 `OCR_MODEL`（未设置 OCR 模型时禁用 OCR）。二者直接调用同一网关，不经过 `LLM_PROVIDER` 路由；决策模式、5 分钟调用超时和输出 token 上限统一在 `src/lib/feature-decision/config.ts` 定义；修改模式常量为 `"legacy"` 可切回旧算法。目前记录 token 用量，费用保留为 `null`。开发分类页的「图像模式」默认关闭，关闭时仍运行 OCR/LLM 决策，仅决策请求改为纯文本；页面支持两种输入模式的结果与 token 对比。真实打标队列（含 `tagging/review` 与 `tagging/test` 产生的任务）按团队 `TeamConfig` 的 `featureImageMode` 设置发送图像证据，默认关闭；设置页可按团队开启，不再使用 `DECISION_LLM_IMAGE_USE` 控制真实队列。决策应返回合理的低置信度预测或多个可能选项，不再输出 `ambiguous`；只有全部候选明显无关时使用 `no_match`，预测展示与自动应用阈值独立。完整 LLM 决策仅按团队置信度门槛筛选，conflicts/specificityLimit 作为诊断说明，不生成只读候选；唯一例外是证据只有 path 的 Logo，必须命中该 Logo 配置的文件夹包含规则（`folderMatchedLogoIds`）；待审核特征统一支持排除/恢复；商品额外按来源区域只保留最高分身份，其他商品候选从最终结果移除，不转为只读候选。
 
 视频商品、Logo 和 IP 识别通过媒体处理服务采样原视频。队列优先复用开放接口 OCR，缺失时使用采样帧做模型 OCR。采样失败时可回退缩略图，兜底 OCR 需要 PATH 中的 `ffmpeg`（Docker runner 已安装）。资源上限及诊断约定见 README 的 LLM 决策与 OCR 章节。
 
@@ -78,6 +78,8 @@ MuseDAM 界面按 `muse-development/references/design-system.md`（由工作区 
 
 ## 启动完成的判断与维护
 
+移动触发的打标：`predict-asset-tag` 接收可选 `previousFolderIds`（移动前所在全部文件夹及其祖先，`[]` 表示移动前不在文件夹）。仅 default 任务生效：移动前已与选中目录相交则返回 202 不入队、不重置；移动前不在范围且当前在范围才走原有新建/重置。不传时行为不变。素材后端 `move-to-folder`（含 uploader）在移动前按 tree_code 记录快照，同层排序跳过。先发本仓，再发素材后端；无需 migration。
+
 管理员可通过 `POST /api/tagging/admin/team-suspension` 按团队暂停资产打标，配置使用 `TeamConfig.taggingSuspended`，无需 migration；同时取消 pending/processing 资产任务，恢复不复活旧任务。所有 web/worker 实例须升级。定时打标发起器及单素材 scheduled 回调入口均检查团队定时开关；主仓全素材扫描可能重跑已打标素材，`exchange-api-key` 成功不代表订阅未到期。操作说明见 README 的“按团队紧急暂停打标”。
 
 以终端实际输出的监听地址为准，并验证数据库连接、认证和当前开发的主要流程；编译成功不代表外部依赖已可用。配置模板仅用于首次创建文件，不覆盖已有配置，不把凭据写入本文。数据库准备命令仅用于已确认的本地开发库。脚本、环境入口、端口或目录结构变化时，同步维护本文件。
@@ -95,7 +97,9 @@ Logo 图像决策使用全部上传样本合成的参考对照图；“最高值
 
 商品/IP 多图匹配支持按条目选择平均值或最高值，默认最高值；图片按身份聚合后再筛分与限量，文字分数独立取最高值。启用前应用 `20261116090000_product_ip_reference_match_strategy` 并生成客户端，web/worker 同步升级，无需重建向量。`REFERENCE_MATCH_TEST_DATABASE_URL` 仅用于新建且已安装 pgvector 的本地 `reference_match_test_*` 独立测试库；测试会创建最小表结构、执行迁移及清空自建数据，不能指向业务库。详见 README 的“商品 / IP 多图匹配策略”。
 
-匹配测试页的「图像模式」默认关闭，分别控制本次图片/视频测试，不继承或修改团队图像模式；提交时明确保存模式及积分快照，执行和重试沿用快照。本页选择在当前标签页会话中保留。设置页展示简洁的开启/关闭点数说明；图片、视频各有 tooltip 说明识别方式、采样与计费规则。测试页复用 AIRecognitionSection，配置不写入团队设置，旧会话的单开关同时恢复到两项。
+匹配测试页的「图像模式」默认关闭，分别控制本次图片/视频测试，不继承或修改团队图像模式；提交时明确保存模式及积分快照，执行和重试沿用快照。本页选择在当前标签页会话中保留。设置页展示简洁的开启/关闭点数说明；图片、视频各有 tooltip 说明识别方式、采样与计费规则。测试页复用 AIRecognitionSection，配置不写入团队设置，旧会话的单开关同时恢复到两项。测试页各匹配来源权重默认取团队当前权重，页面修改仅作用于本次测试并在会话中保留；入队写入 `extra.sourceWeights`，worker 仅对 `test` 任务读取该快照（其他任务仍读团队当前权重），无需 migration，web/worker 同步升级。
+
+审核页「全部应用」按当前筛选在浏览器内分批复用批量添加，列表以 `createdBefore` 固定点击时刻的范围；不是后台任务，执行期间需保持页面打开，范围与限制见审核页 README。批量添加依赖主站 `set-assets-tags-items` / `bind-feature-materials`（先发主站与 `000162.sql`，再发本仓 web）。无需本仓 migration。
 
 审核页特征补跑复用原队列任务 ID，以 `extra.featureRetryInPlace` 标记，状态重新进入 pending/processing；不新增控制面板任务。执行和重试仅更新特征，保留普通标签、元数据和审核记录；仍兼容读取升级前的独立补跑任务。无需 migration，web/worker 须同步升级。
 

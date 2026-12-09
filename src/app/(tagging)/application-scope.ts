@@ -12,6 +12,19 @@ import type { TaggingSettingsData } from "./types";
 export type AllowedFolderIdSet = ReadonlySet<string> | null;
 
 /**
+ * 只含选中目录本身（不展开子目录）。用于判断移动前位置：调用方传入的是移动前所在文件夹及其全部祖先，
+ * 不能用按当前目录树展开的子目录集合，否则文件夹被移进范围后，移动前位置也会被误判为在范围内。
+ */
+export function buildSelectedFolderIdSet(
+  applicationScope: TaggingSettingsData["applicationScope"],
+): AllowedFolderIdSet {
+  if (applicationScope.scopeType === "all") return null;
+  return new Set(
+    applicationScope.selectedFolders.map((folder) => slugToId("assetFolder", folder.slug).toString()),
+  );
+}
+
+/**
  * 计算允许的文件夹 id 集合：选中目录 + 每个选中目录的所有子目录。
  * scopeType 为 all 时返回 null（不限制）。一次批量请求只算一次，避免对每个素材都请求 MuseDAM。
  */

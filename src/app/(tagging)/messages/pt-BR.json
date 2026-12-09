@@ -289,7 +289,16 @@
       "tooltipRemove": "Remover",
       "totalItems": "Total de {total} itens",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} já aplicados por outro membro"
+      "batchAppliedByOthers": ", {count} já aplicados por outro membro",
+      "applyAll": "Aplicar tudo ({count})",
+      "applyAllConfirmTitle": "Aplicar tudo",
+      "applyAllConfirmDescription": "Todos os resultados pendentes de {count} ativos que correspondem aos filtros atuais serão adicionados aos ativos. Resultados criados após a confirmação não são incluídos. Não é possível desfazer em lote; mantenha esta página aberta durante o processamento. Você pode parar a qualquer momento.",
+      "applyAllConfidenceHint": "Há um filtro de confiança ativo: resultados pendentes com outros níveis de confiança dos ativos correspondentes também serão adicionados.",
+      "applyAllConfirm": "Aplicar",
+      "applyAllProgress": "Aplicando {done} / {total}",
+      "applyAllStop": "Parar",
+      "applyAllStopping": "Parando...",
+      "applyAllStopped": "Parado após processar {count} ativos. O restante continua pendente."
     },
     "Settings": {
       "AIRecognition": {

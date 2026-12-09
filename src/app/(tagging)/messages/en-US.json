@@ -998,7 +998,16 @@
       "itemsPerPage": "{count} items/page",
       "itemsUnit": "items",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} already applied by another member"
+      "batchAppliedByOthers": ", {count} already applied by another member",
+      "applyAll": "Apply all ({count})",
+      "applyAllConfirmTitle": "Apply all",
+      "applyAllConfirmDescription": "All pending results of {count} assets matching the current filters will be added to the assets. Results created after you confirm are not included. This can't be undone in bulk; keep this page open while it runs. You can stop at any time.",
+      "applyAllConfidenceHint": "A confidence filter is active: pending results with other confidence levels on the matched assets will also be added.",
+      "applyAllConfirm": "Apply",
+      "applyAllProgress": "Applying {done} / {total}",
+      "applyAllStop": "Stop",
+      "applyAllStopping": "Stopping...",
+      "applyAllStopped": "Stopped after processing {count} assets. The rest remain pending."
     },
     "Access": {
       "roleAndPermissions": "Role & Permissions",

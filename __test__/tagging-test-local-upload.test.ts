@@ -79,6 +79,29 @@ describe("test task image mode snapshots", () => {
 });
 
 
+describe("test task source weights", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getServerFeatureLibraryFeatures).mockResolvedValue({ featureLibrary: false, featureBrand: false, featureProduct: false, featurePerson: false, featureIp: false });
+    vi.mocked(syncSingleAssetFromMuseDAM).mockResolvedValue({ assetObject: { id: 1, teamId: 42 } } as never);
+    vi.mocked(enqueueTaggingTask).mockResolvedValue({ id: 123 } as never);
+  });
+
+  it("passes the page weights to the queue", async () => {
+    const sourceWeights = { basicInfo: 2, materializedPath: 0.5, contentAnalysis: 1, tagKeywords: 5 };
+    await startTaggingTasksAction([{ id: "1", name: "a", extension: "jpg", size: 1 }], { sourceWeights });
+    expect(enqueueTaggingTask).toHaveBeenLastCalledWith(expect.objectContaining({ taskType: "test", sourceWeights }));
+  });
+
+  it("rejects out-of-range weights before enqueueing", async () => {
+    const result = await startTaggingTasksAction([{ id: "1", name: "a", extension: "jpg", size: 1 }], {
+      sourceWeights: { basicInfo: 6, materializedPath: 1, contentAnalysis: 1, tagKeywords: 1 },
+    });
+    expect(result.success).toBe(false);
+    expect(enqueueTaggingTask).not.toHaveBeenCalled();
+  });
+});
+
 it.each([false, true])("uses the explicit video test mode %s independently of the image mode", async videoMode => {
   vi.mocked(getServerFeatureLibraryFeatures).mockResolvedValue({ featureLibrary: true, featureBrand: true, featureProduct: true, featurePerson: false, featureIp: false });
   vi.mocked(syncSingleAssetFromMuseDAM).mockResolvedValue({ assetObject: { id: 91 } } as never);

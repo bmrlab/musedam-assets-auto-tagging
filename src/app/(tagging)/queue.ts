@@ -112,7 +112,7 @@ import {
 import { IS_QUEUE_WORKER_CHILD, QUEUE_PAUSED_BY_ENV, USE_QUEUE_WORKER_PROCESS } from "./queue-role";
 import { pickPendingQueueItems } from "./queue-schedule";
 import { getTaggingSettings } from "./tagging/settings/lib";
-import { SourceBasedTagPredictions, TagWithScore } from "./types";
+import { SourceBasedTagPredictions, SourceWeights, TagWithScore } from "./types";
 
 function normalizeTaggingErrorCode(error: unknown): string {
   if (error && typeof error === "object") {
@@ -196,6 +196,7 @@ export async function enqueueTaggingTask({
   assetObject,
   matchingSources,
   recognitionAccuracy,
+  sourceWeights,
   featureClassify = true,
   featureClassifications,
   taskType = "default",
@@ -209,6 +210,8 @@ export async function enqueueTaggingTask({
     tagKeywords: boolean;
   };
   recognitionAccuracy?: "precise" | "balanced" | "broad";
+  /** Test-page weights; queued test tasks score with this snapshot instead of team settings. */
+  sourceWeights?: SourceWeights;
   featureClassify?: boolean;
   featureClassifications?: Partial<FeatureClassificationFlags>;
   taskType?: "default" | "test" | "manual" | "scheduled";
@@ -237,6 +240,7 @@ export async function enqueueTaggingTask({
           ...creditQuote,
           matchingSources,
           recognitionAccuracy,
+          ...(sourceWeights ? { sourceWeights } : {}),
           featureClassify,
           featureBrand: classifications.brand,
           featureProduct: classifications.product,
@@ -361,7 +365,8 @@ export async function processQueueItem({
     // Person path only: detect faces first (for AI faceFeatures + reused matching), then run AI
     // tagging in parallel with person matching. Other paths keep starting AI tagging early.
     const teamId = queueItem.teamId;
-    // 权重在处理时按团队当前设置读取，修改后对排队中的任务立即生效
+    // 权重在处理时按团队当前设置读取，修改后对排队中的任务立即生效；测试任务使用入队时的测试页权重。
+    // 每次运行都会把实际权重写回 extra，非测试任务不能据此读取，否则重置重跑会沿用旧权重。
     const teamSetting = await getTaggingSettings(teamId);
     const tagsEnabledForTask = !featureRetrySourceId && (teamSetting.isTaggingEnabled || queueItem.taskType === "test" && !teamSetting.isMetadataEnabled);
     const tagsTree = tagsEnabledForTask && tagsTreeLoader ? await tagsTreeLoader(teamId) : undefined;
@@ -434,7 +439,7 @@ export async function processQueueItem({
       ...(imageMode && supportsFeatureClassification ? { loadImage: loadTagImage } : {}),
       matchingSources: extra?.matchingSources,
       recognitionAccuracy: extra?.recognitionAccuracy,
-      sourceWeights: teamSetting.sourceWeights,
+      sourceWeights: (queueItem.taskType === "test" && extra?.sourceWeights) || teamSetting.sourceWeights,
       ...(tagsTree ? { tagsTree } : {}),
     };
     // Defer AI tagging only when person face features may be needed; otherwise preserve old timing.

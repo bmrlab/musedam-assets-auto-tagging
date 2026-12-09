@@ -289,7 +289,16 @@
       "tooltipRemove": "Удалить",
       "totalItems": "Всего {total} товаров",
       "reviewAppliedBy": "Applied by {name}",
-      "batchAppliedByOthers": ", {count} уже применено другим участником"
+      "batchAppliedByOthers": ", {count} уже применено другим участником",
+      "applyAll": "Применить все ({count})",
+      "applyAllConfirmTitle": "Применить все",
+      "applyAllConfirmDescription": "Все ожидающие результаты для {count} материалов, соответствующих текущим фильтрам, будут добавлены к материалам. Результаты, созданные после подтверждения, не включаются. Массово отменить это нельзя; не закрывайте страницу во время обработки. Остановить можно в любой момент.",
+      "applyAllConfidenceHint": "Активен фильтр по уверенности: ожидающие результаты с другим уровнем уверенности у найденных материалов тоже будут добавлены.",
+      "applyAllConfirm": "Применить",
+      "applyAllProgress": "Применение {done} / {total}",
+      "applyAllStop": "Остановить",
+      "applyAllStopping": "Остановка...",
+      "applyAllStopped": "Остановлено после обработки {count} материалов. Остальные по-прежнему ожидают проверки."
     },
     "Settings": {
       "AIRecognition": {
