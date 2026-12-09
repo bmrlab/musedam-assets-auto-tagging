@@ -1007,7 +1007,19 @@
       "applyAllProgress": "Applying {done} / {total}",
       "applyAllStop": "Stop",
       "applyAllStopping": "Stopping...",
-      "applyAllStopped": "Stopped after processing {count} assets. The rest remain pending."
+      "applyAllStopped": "Stopped after processing {count} assets. The rest remain pending.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Access": {
       "roleAndPermissions": "Role & Permissions",

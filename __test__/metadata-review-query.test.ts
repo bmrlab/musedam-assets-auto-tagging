@@ -16,15 +16,22 @@ describe("metadata asset review filters", () => {
       { prediction: { path: ["score"], gte: 60, lt: 80 } },
     ]);
   });
-  it("uses initiation time and literal search values without losing team isolation", () => {
+  it("uses calendar initiation/completion windows and literal search values without losing team isolation", () => {
+    const now = new Date("2026-11-10T12:00:00Z");
+    const weekStart = new Date(now);
+    weekStart.setDate(now.getDate() - now.getDay());
+    weekStart.setHours(0, 0, 0, 0);
     const where = metadataReviewWhere(
       135,
-      { ...defaults, time: "week", search: "  100% test  " },
-      new Date("2026-11-10T12:00:00Z"),
+      { ...defaults, time: "week", completedTime: "today", search: "  100% test  " },
+      now,
     );
     expect(where.teamId).toBe(135);
     expect(where.AND).toContainEqual({
-      queueItem: { createdAt: { gte: new Date("2026-11-03T12:00:00Z") } },
+      queueItem: {
+        createdAt: { gte: weekStart },
+        endsAt: { gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()) },
+      },
     });
     expect(JSON.stringify(where)).toContain("100% test");
   });

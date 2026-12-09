@@ -298,7 +298,19 @@
       "applyAllProgress": "適用中 {done} / {total}",
       "applyAllStop": "停止",
       "applyAllStopping": "停止しています...",
-      "applyAllStopped": "{count} 件の素材を処理した時点で停止しました。残りは保留中のままです。"
+      "applyAllStopped": "{count} 件の素材を処理した時点で停止しました。残りは保留中のままです。",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Settings": {
       "AIRecognition": {

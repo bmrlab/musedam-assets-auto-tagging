@@ -923,7 +923,19 @@
       "applyAllProgress": "Đang áp dụng {done} / {total}",
       "applyAllStop": "Dừng",
       "applyAllStopping": "Đang dừng...",
-      "applyAllStopped": "Đã dừng sau khi xử lý {count} tài nguyên. Phần còn lại vẫn đang chờ."
+      "applyAllStopped": "Đã dừng sau khi xử lý {count} tài nguyên. Phần còn lại vẫn đang chờ.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Access": {
       "roleAndPermissions": "Vai trò và quyền hạn",

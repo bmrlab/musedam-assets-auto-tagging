@@ -9,6 +9,7 @@ import type { FeatureDecisionMatch } from "@/lib/feature-decision/types";
 import { MetadataInlineReview } from "./MetadataInlineReview";
 import { reviewMetadata } from "./metadata-actions";
 import { BatchImageModeBadge } from "./components/BatchImageModeBadge";
+import { ReviewQueueTimes } from "./ReviewTimeControls";
 import { readAppliedBy } from "./tag-review";
 
 import { hasFeatureRecognitionFailure } from "@/lib/feature-decision/completion";
@@ -33,7 +34,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { ClockCircleIcon, TagAIIcon } from "@/components/ui/icons";
+import { TagAIIcon } from "@/components/ui/icons";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { dispatchMuseDAMClientAction } from "@/embed/message";
@@ -76,7 +77,7 @@ import {
   StarIcon,
   XIcon,
 } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -395,7 +396,6 @@ export function ReviewItem({
 }) {
   const t = useTranslations("Tagging.Review");
   const tResult = useTranslations("TaggingResultDisplay");
-  const locale = useLocale();
   const featureLibraryFeatures = useFeatureLibraryFeatures();
   const hasEnabledFeatures = contentScope !== "tags" && (
     featureLibraryFeatures.featureBrand ||
@@ -739,16 +739,6 @@ export function ReviewItem({
     ],
   );
 
-  const formatDate = (date: Date) => {
-    return new Intl.DateTimeFormat(locale, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(date));
-  };
-
   const handleReject = useCallback(async () => {
     setLoading(true);
     try {
@@ -940,10 +930,7 @@ export function ReviewItem({
                         ) : null}
                       </>
                     ) : null}
-                    <span className="text-xs text-basic-5 flex items-center gap-1">
-                      <ClockCircleIcon className="size-3" />
-                      {formatDate(queueItem.createdAt)}
-                    </span>
+                    <ReviewQueueTimes createdAt={queueItem.createdAt} endsAt={queueItem.endsAt} />
                     {index === 0 && hasPendingAuditItems && !sourceDeleted ? (
                       <button
                         type="button"
@@ -1275,10 +1262,7 @@ export function ReviewItem({
                         {t("latest")}
                       </span>
                     ) : null}
-                    <span className="flex items-center gap-1 text-xs text-basic-5">
-                      <ClockCircleIcon className="size-3" />
-                      {formatDate(queueItem.createdAt)}
-                    </span>
+                    <ReviewQueueTimes createdAt={queueItem.createdAt} endsAt={queueItem.endsAt} />
                     {index === 0 && hasPendingAuditItems && !sourceDeleted ? (
                       <button
                         type="button"

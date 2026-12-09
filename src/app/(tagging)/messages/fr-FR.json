@@ -669,7 +669,19 @@
       "applyAllProgress": "Application {done} / {total}",
       "applyAllStop": "Arrêter",
       "applyAllStopping": "Arrêt en cours...",
-      "applyAllStopped": "Arrêté après le traitement de {count} ressources. Les autres restent en attente."
+      "applyAllStopped": "Arrêté après le traitement de {count} ressources. Les autres restent en attente.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Access": {
       "roleAndPermissions": "Rôle et permissions",

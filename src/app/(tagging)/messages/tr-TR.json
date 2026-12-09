@@ -923,7 +923,19 @@
       "applyAllProgress": "Uygulanıyor {done} / {total}",
       "applyAllStop": "Durdur",
       "applyAllStopping": "Durduruluyor...",
-      "applyAllStopped": "{count} varlık işlendikten sonra durduruldu. Kalanlar beklemede."
+      "applyAllStopped": "{count} varlık işlendikten sonra durduruldu. Kalanlar beklemede.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Access": {
       "roleAndPermissions": "Rol ve İzinler",

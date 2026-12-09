@@ -669,7 +669,19 @@
       "applyAllProgress": "Applicazione {done} / {total}",
       "applyAllStop": "Interrompi",
       "applyAllStopping": "Interruzione...",
-      "applyAllStopped": "Interrotto dopo aver elaborato {count} risorse. Le altre restano in sospeso."
+      "applyAllStopped": "Interrotto dopo aver elaborato {count} risorse. Le altre restano in sospeso.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Access": {
       "roleAndPermissions": "Ruolo e permessi",

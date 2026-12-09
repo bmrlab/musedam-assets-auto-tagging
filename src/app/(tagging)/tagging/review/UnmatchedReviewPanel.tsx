@@ -13,10 +13,12 @@ import {
 import { dispatchMuseDAMClientAction } from "@/embed/message";
 import { slugToId } from "@/lib/slug";
 import type { AssetObjectExtra } from "@/prisma/client";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
+import { ReviewQueueTimes, ReviewSortMenu, ReviewTimeFilterMenu } from "./ReviewTimeControls";
+import type { ReviewSortField, ReviewSortOrder, ReviewTimeRange } from "./review-time-sort";
 import { fetchUnmatchedReviewAssets } from "./unmatched-actions";
-import type { ReviewContent, ReviewStatus, UnmatchedFilters } from "./unmatched-query";
+import type { ReviewContent, ReviewStatus } from "./unmatched-query";
 
 export function UnmatchedReviewPanel({
   content,
@@ -33,13 +35,15 @@ export function UnmatchedReviewPanel({
 }) {
   const t = useTranslations("Tagging.Review");
   const tm = useTranslations("Tagging.Metadata");
-  const locale = useLocale();
   const [data, setData] = useState<Awaited<ReturnType<typeof fetchUnmatchedReviewAssets>>>();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(40);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [time, setTime] = useState<UnmatchedFilters["time"]>("all");
+  const [time, setTime] = useState<ReviewTimeRange>("all");
+  const [completedTime, setCompletedTime] = useState<ReviewTimeRange>("all");
+  const [sortField, setSortField] = useState<ReviewSortField>("initiated");
+  const [sortOrder, setSortOrder] = useState<ReviewSortOrder>("desc");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -50,7 +54,14 @@ export function UnmatchedReviewPanel({
     let alive = true;
     setLoading(true);
     setError(false);
-    fetchUnmatchedReviewAssets(page, pageSize, { content, search: query, time })
+    fetchUnmatchedReviewAssets(page, pageSize, {
+      content,
+      search: query,
+      time,
+      completedTime,
+      sortField,
+      sortOrder,
+    })
       .then((result) => {
         if (!alive) return;
         const lastPage = Math.max(1, Math.ceil(result.total / pageSize));
@@ -66,7 +77,7 @@ export function UnmatchedReviewPanel({
     return () => {
       alive = false;
     };
-  }, [content, page, pageSize, query, time, refresh]);
+  }, [content, page, pageSize, query, time, completedTime, sortField, sortOrder, refresh]);
   const dropdown = (
     value: string,
     label: string,
@@ -120,20 +131,32 @@ export function UnmatchedReviewPanel({
             ],
             (value) => onStatusChange(value as ReviewStatus),
           )}
-          {dropdown(
-            time,
-            t("taggingInitiatedTime"),
-            [
-              ["all", t("allTime")],
-              ["today", t("today")],
-              ["week", t("thisWeek")],
-              ["month", t("thisMonth")],
-            ],
-            (value) => {
-              setTime(value as UnmatchedFilters["time"]);
+          <ReviewTimeFilterMenu
+            initiated={time}
+            completed={completedTime}
+            triggerClassName="h-9"
+            onInitiatedChange={(value) => {
+              setTime(value);
               setPage(1);
-            },
-          )}
+            }}
+            onCompletedChange={(value) => {
+              setCompletedTime(value);
+              setPage(1);
+            }}
+          />
+          <ReviewSortMenu
+            sortField={sortField}
+            sortOrder={sortOrder}
+            triggerClassName="h-9"
+            onSortFieldChange={(value) => {
+              setSortField(value);
+              setPage(1);
+            }}
+            onSortOrderChange={(value) => {
+              setSortOrder(value);
+              setPage(1);
+            }}
+          />
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -168,7 +191,7 @@ export function UnmatchedReviewPanel({
           <p className="p-6 text-center text-sm text-basic-5">{tm("noUnmatched")}</p>
         ) : (
           <div className="flex flex-col gap-4">
-            {data.assets.map(({ assetObject: asset, createdAt }) => {
+            {data.assets.map(({ assetObject: asset, createdAt, endsAt }) => {
               const extra = asset.extra as AssetObjectExtra | null;
               return (
                 <article
@@ -183,9 +206,7 @@ export function UnmatchedReviewPanel({
                   />
                   <div className="flex min-w-0 flex-1 flex-col gap-2">
                     <h2 className="[overflow-wrap:anywhere] text-base font-semibold">{asset.name}</h2>
-                    <span className="text-xs text-basic-5 dark:text-basic-6">
-                      {new Date(createdAt).toLocaleString(locale)}
-                    </span>
+                    <ReviewQueueTimes createdAt={createdAt} endsAt={endsAt} />
                     <Button
                       variant="link"
                       className="h-auto max-w-full whitespace-normal text-left justify-start self-start p-0"

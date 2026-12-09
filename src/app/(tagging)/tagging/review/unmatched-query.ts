@@ -1,12 +1,21 @@
 import { SECONDARY_FACE_SIM_THRESHOLD } from "@/lib/person/person-match-policy";
 import { FEATURE_CONFIDENCE_MIN } from "@/lib/tagging/feature-confidence";
 import { Prisma } from "@/prisma/client";
+import {
+  pushReviewTimeFilters,
+  type ReviewSortField,
+  type ReviewSortOrder,
+  type ReviewTimeRange,
+} from "./review-time-sort";
 
 export type ReviewContent = "all" | "tags" | "features" | "fields";
 export type ReviewStatus = "all" | "pending" | "approved" | "rejected" | "unmatched";
 export type UnmatchedFilters = {
   content: ReviewContent;
-  time: "all" | "today" | "week" | "month";
+  time: ReviewTimeRange;
+  completedTime?: ReviewTimeRange;
+  sortField?: ReviewSortField;
+  sortOrder?: ReviewSortOrder;
   search: string;
 };
 export type UnmatchedCapabilities = {
@@ -36,10 +45,16 @@ export function unmatchedQuery(
     ![20, 40, 80].includes(pageSize) ||
     !["all", "tags", "features", "fields"].includes(filters.content) ||
     !["all", "today", "week", "month"].includes(filters.time) ||
+    (filters.completedTime !== undefined &&
+      !["all", "today", "week", "month"].includes(filters.completedTime)) ||
+    (filters.sortField !== undefined && !["initiated", "completed"].includes(filters.sortField)) ||
+    (filters.sortOrder !== undefined && !["asc", "desc"].includes(filters.sortOrder)) ||
     typeof filters.search !== "string" ||
     filters.search.length > 200
   )
     throw new Error("Invalid query");
+  const sortField = filters.sortField ?? "initiated";
+  const sortOrder = filters.sortOrder ?? "desc";
 
   const eligibleTags = Prisma.sql`COALESCE(q."result"->'outputTypes'->'tags' = 'true'::jsonb, jsonb_typeof(q."result"->'predictions') = 'object')`;
   // Older metadata jobs already record this key only when metadata filling was enabled.
@@ -126,31 +141,29 @@ export function unmatchedQuery(
         OR jsonb_path_exists(q."result", '$.featureDecision.retrieval ? (@.errors.size() > 0 || @.unassessedCandidates.size() > 0)')
       ))`);
   }
-  if (filters.time !== "all") {
-    const since = new Date(now);
-    if (filters.time === "week") since.setDate(since.getDate() - since.getDay());
-    else if (filters.time === "month") since.setDate(1);
-    since.setHours(0, 0, 0, 0);
-    conditions.push(Prisma.sql`q."createdAt" >= ${since}`);
-  }
+  pushReviewTimeFilters(conditions, filters.time, filters.completedTime ?? "all", now);
   if (filters.search.trim()) {
     const search = `%${filters.search.trim().replace(/[\\%_]/g, "\\$&")}%`;
     conditions.push(
       Prisma.sql`(o."name" ILIKE ${search} OR o."description" ILIKE ${search} OR o."materializedPath" ILIKE ${search} OR o."tags"::text ILIKE ${search})`,
     );
   }
+  const sortExpr =
+    sortField === "completed" ? Prisma.sql`e."endsAt"` : Prisma.sql`e."createdAt"`;
+  const sortDir = sortOrder === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+  const sortNulls = sortField === "completed" ? Prisma.sql`NULLS LAST` : Prisma.empty;
   return Prisma.sql`WITH latest AS (
     SELECT DISTINCT ON ("assetObjectId") * FROM "TaggingQueueItem"
     WHERE "teamId" = ${teamId} AND "assetObjectId" IS NOT NULL
       AND "taskType" <> 'test' AND COALESCE("extra"->>'jobKind', '') <> 'tag-tree-generation'
     ORDER BY "assetObjectId", COALESCE("startsAt", "createdAt") DESC, "id" DESC
   ), eligible AS (
-    SELECT q."id" AS "queueId", q."assetObjectId", q."createdAt"
+    SELECT q."id" AS "queueId", q."assetObjectId", q."createdAt", q."endsAt"
     FROM latest q JOIN "AssetObject" o ON o."id" = q."assetObjectId" AND o."teamId" = ${teamId}
     WHERE ${Prisma.join(conditions, " AND ")}
   ) ${
     count
       ? Prisma.sql`SELECT COUNT(*)::integer AS total FROM eligible`
-      : Prisma.sql`SELECT * FROM eligible ORDER BY "createdAt" DESC, "queueId" DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`
+      : Prisma.sql`SELECT e."queueId", e."assetObjectId", e."createdAt", e."endsAt" FROM eligible e ORDER BY ${sortExpr} ${sortDir} ${sortNulls}, e."queueId" DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`
   }`;
 }

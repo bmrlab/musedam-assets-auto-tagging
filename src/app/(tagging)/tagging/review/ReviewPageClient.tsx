@@ -35,13 +35,16 @@ import {
 import { CheckCheckIcon, CheckIcon, Loader2Icon, Search, XIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { reviewScopedAssetsAction, type ReviewTagSearchResult, AssetWithAuditItemsBatch, fetchAssetsWithAuditItems, batchApproveAuditItemsAction, batchRejectAuditItemsAction } from "./actions";
 import { ReviewItem } from "./ReviewItem";
 import { ReviewListSkeleton } from "./components/ReviewListSkeleton";
 import { useProgressiveReview } from "./use-progressive-review";
 import { addApproveCounts, applyAllPending, emptyApproveCounts, type ApproveCounts } from "./apply-all";
 import { featureKey, getFeatureReviewVersions, type ReviewFeatureSearchResult } from "./feature-review";
+import { ReviewSortMenu, ReviewTimeFilterMenu } from "./ReviewTimeControls";
+import type { ReviewSortField, ReviewSortOrder, ReviewTimeRange } from "./review-time-sort";
 import { useTheme } from "next-themes";
 import Image from "next/image";
 import { dispatchMuseDAMClientAction } from "@/embed/message";
@@ -52,6 +55,15 @@ import { useIsMobile } from "@/hooks/use-mobile";
 
 const BATCH_APPROVE_CHUNK_SIZE = 10;
 const APPLY_ALL_PAGE_SIZE = 100;
+
+function TaggingHeaderActions({ children }: { children: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setSlot(document.getElementById("tagging-header-actions"));
+  }, []);
+  if (!slot || !children) return null;
+  return createPortal(children, slot);
+}
 
 export default function ReviewPageClient({ metadataAvailable = false }: { metadataAvailable?: boolean }) {
   const isMobile = useIsMobile();
@@ -69,7 +81,10 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
   const [confidenceFilter, setConfidenceFilter] = useState<"all" | "high" | "medium" | "low">(
     "all",
   );
-  const [timeFilter, setTimeFilter] = useState<"all" | "today" | "week" | "month">("all");
+  const [timeFilter, setTimeFilter] = useState<ReviewTimeRange>("all");
+  const [completedTimeFilter, setCompletedTimeFilter] = useState<ReviewTimeRange>("all");
+  const [sortField, setSortField] = useState<ReviewSortField>("initiated");
+  const [sortOrder, setSortOrder] = useState<ReviewSortOrder>("desc");
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   // 只有列表区域滚动（分页栏始终可见）；翻页后回到列表顶部
@@ -80,7 +95,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
   const [pageSize, setPageSize] = useState(10);
   useEffect(() => {
     listScrollRef.current?.scrollTo({ top: 0 });
-  }, [currentPage, pageSize, statusFilter, confidenceFilter, searchQuery, timeFilter]);
+  }, [currentPage, pageSize, statusFilter, confidenceFilter, searchQuery, timeFilter, completedTimeFilter, sortField, sortOrder]);
   const [loading, setLoading] = useState(false);
   const [excludedMetadataByAsset, setExcludedMetadataByAsset] = useState<Record<number, number[]>>({});
   const [rejectedFeaturesByAsset, setRejectedFeaturesByAsset] = useState<Record<number, string[]>>({});
@@ -99,9 +114,12 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
       status: ReviewStatus = statusFilter,
       confidence: "all" | "high" | "medium" | "low" = confidenceFilter,
       search: string = searchQuery,
-      time: "all" | "today" | "week" | "month" = timeFilter,
+      time: ReviewTimeRange = timeFilter,
       size: number = pageSize,
       content: string = contentFilter,
+      completedTime: ReviewTimeRange = completedTimeFilter,
+      nextSortField: ReviewSortField = sortField,
+      nextSortOrder: ReviewSortOrder = sortOrder,
     ) => {
       if (status === "unmatched") return;
       setLoadMoreFailed(false);
@@ -110,6 +128,10 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
           page, size, status === "all" ? undefined : status,
           confidence === "all" ? undefined : confidence, search || undefined,
           time === "all" ? undefined : time, offset, take, content === "tags" || content === "features" ? content : "all",
+          undefined,
+          completedTime === "all" ? undefined : completedTime,
+          nextSortField,
+          nextSortOrder,
         ));
         if (newAssets) {
           const refreshed = new Map(newAssets.map(asset => [asset.assetObject.id, asset]));
@@ -120,7 +142,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
         toast.error(t("refreshDataFailed"));
       }
     },
-    [currentPage, pageSize, statusFilter, confidenceFilter, searchQuery, timeFilter, contentFilter, t, refresh],
+    [currentPage, pageSize, statusFilter, confidenceFilter, searchQuery, timeFilter, completedTimeFilter, sortField, sortOrder, contentFilter, t, refresh],
   );
 
   const handleLoadMore = useCallback(async () => {
@@ -357,6 +379,9 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
             confidenceFilter === "all" ? undefined : confidenceFilter, searchQuery || undefined,
             timeFilter === "all" ? undefined : timeFilter, skip % APPLY_ALL_PAGE_SIZE, APPLY_ALL_PAGE_SIZE,
             content, createdBefore,
+            completedTimeFilter === "all" ? undefined : completedTimeFilter,
+            sortField,
+            sortOrder,
           );
           if (!page.success) throw new Error(page.message);
           return page.data;
@@ -456,9 +481,55 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
     }
   }, [selectedAssets, contentFilter, rejectedFeaturesByAsset, manualFeaturesByAsset, manualTagsByAsset, t, refreshDataWithFilters]);
 
+  const applyAllHeader =
+    applyAllProgress ? (
+      <span className="flex items-center gap-2 text-[13px] font-normal text-basic-8">
+        <Loader2Icon className="size-[14px] animate-spin" />
+        {t("applyAllProgress", applyAllProgress)}
+        <Button
+          size="sm"
+          variant="outline"
+          className="rounded-[6px]"
+          disabled={applyAllStopping}
+          onClick={() => {
+            applyAllStopRef.current = true;
+            setApplyAllStopping(true);
+          }}
+        >
+          {applyAllStopping ? t("applyAllStopping") : t("applyAllStop")}
+        </Button>
+      </span>
+    ) : statusFilter !== "unmatched" && contentFilter !== "fields"
+      && selectedAssets.length === 0 && statusFilter === "pending" && total > 0 ? (
+      <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <Button size="sm" variant="default" className="rounded-[6px]" disabled={loading || isLoading}>
+            <CheckCheckIcon className="size-[14px]" />
+            {t("applyAll", { count: total })}
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("applyAllConfirmTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("applyAllConfirmDescription", { count: total })}
+              {confidenceFilter !== "all" && <> {t("applyAllConfidenceHint")}</>}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("rejectConfirmCancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleApplyAll()}>
+              {t("applyAllConfirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    ) : null;
+
   return (
     // data-fill-viewport：页面占满可视高度，只有列表区域滚动、分页栏始终可见（见 tagging/layout.tsx）
     <div data-fill-viewport className="flex min-h-0 min-w-0 flex-1 flex-col gap-[10px]">
+      <TaggingHeaderActions>{applyAllHeader}</TaggingHeaderActions>
       {statusFilter === "unmatched" ? <UnmatchedReviewPanel content={contentFilter as ReviewContent} metadataAvailable={metadataAvailable} isAdmin={isAdmin} onContentChange={changeContent} onStatusChange={changeStatus} />
         : contentFilter === "fields" ? <MetadataReviewPanel initialStatus={statusFilter} onStatusChange={changeStatus} onContentChange={changeContent} /> : <>
       {/* 筛选器和搜索 */}
@@ -521,48 +592,6 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
             </AlertDialog>
           </>}
 
-          {applyAllProgress ? (
-            <span className="flex items-center gap-2 font-normal">
-              <Loader2Icon className="size-[14px] animate-spin" />
-              {t("applyAllProgress", applyAllProgress)}
-              <Button
-                size="sm"
-                variant="outline"
-                className="rounded-[6px]"
-                disabled={applyAllStopping}
-                onClick={() => {
-                  applyAllStopRef.current = true;
-                  setApplyAllStopping(true);
-                }}
-              >
-                {applyAllStopping ? t("applyAllStopping") : t("applyAllStop")}
-              </Button>
-            </span>
-          ) : selectedAssets.length === 0 && statusFilter === "pending" && total > 0 && (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button size="sm" variant="outline" className="rounded-[6px]" disabled={loading || isLoading}>
-                  <CheckCheckIcon className="size-[14px]" />
-                  {t("applyAll", { count: total })}
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{t("applyAllConfirmTitle")}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {t("applyAllConfirmDescription", { count: total })}
-                    {confidenceFilter !== "all" && <> {t("applyAllConfidenceHint")}</>}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{t("rejectConfirmCancel")}</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => void handleApplyAll()}>
-                    {t("applyAllConfirm")}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          )}
         </div>
         <div className="flex min-w-0 w-full flex-wrap justify-end gap-3 xl:w-auto max-sm:[&>[data-slot=select-trigger]]:w-full">
           <Select value={contentFilter} onValueChange={changeContent} disabled={applyAllProgress !== null}>
@@ -612,26 +641,36 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
             </SelectContent>
           </Select>
 
-          <Select
-            value={timeFilter}
-            onValueChange={(value) => {
-              const newTime = value as "all" | "today" | "week" | "month";
-              setTimeFilter(newTime);
-              setCurrentPage(1);
-              refreshDataWithFilters(1, statusFilter, confidenceFilter, searchQuery, newTime);
-            }}
+          <ReviewTimeFilterMenu
+            initiated={timeFilter}
+            completed={completedTimeFilter}
             disabled={applyAllProgress !== null}
-          >
-            <SelectTrigger className="min-w-32 w-fit !h-8 rounded-[6px]">
-              <SelectValue placeholder={t("taggingInitiatedTime")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("allTime")}</SelectItem>
-              <SelectItem value="today">{t("today")}</SelectItem>
-              <SelectItem value="week">{t("thisWeek")}</SelectItem>
-              <SelectItem value="month">{t("thisMonth")}</SelectItem>
-            </SelectContent>
-          </Select>
+            onInitiatedChange={(value) => {
+              setTimeFilter(value);
+              setCurrentPage(1);
+              void refreshDataWithFilters(1, statusFilter, confidenceFilter, searchQuery, value, pageSize, contentFilter, completedTimeFilter, sortField, sortOrder);
+            }}
+            onCompletedChange={(value) => {
+              setCompletedTimeFilter(value);
+              setCurrentPage(1);
+              void refreshDataWithFilters(1, statusFilter, confidenceFilter, searchQuery, timeFilter, pageSize, contentFilter, value, sortField, sortOrder);
+            }}
+          />
+          <ReviewSortMenu
+            sortField={sortField}
+            sortOrder={sortOrder}
+            disabled={applyAllProgress !== null}
+            onSortFieldChange={(value) => {
+              setSortField(value);
+              setCurrentPage(1);
+              void refreshDataWithFilters(1, statusFilter, confidenceFilter, searchQuery, timeFilter, pageSize, contentFilter, completedTimeFilter, value, sortOrder);
+            }}
+            onSortOrderChange={(value) => {
+              setSortOrder(value);
+              setCurrentPage(1);
+              void refreshDataWithFilters(1, statusFilter, confidenceFilter, searchQuery, timeFilter, pageSize, contentFilter, completedTimeFilter, sortField, value);
+            }}
+          />
 
           <div className="w-full min-w-0 sm:w-52 sm:max-w-[209px] relative">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-basic-5" />

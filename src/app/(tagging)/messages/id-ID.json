@@ -964,7 +964,19 @@
       "applyAllProgress": "Menerapkan {done} / {total}",
       "applyAllStop": "Hentikan",
       "applyAllStopping": "Menghentikan...",
-      "applyAllStopped": "Dihentikan setelah memproses {count} aset. Sisanya tetap tertunda."
+      "applyAllStopped": "Dihentikan setelah memproses {count} aset. Sisanya tetap tertunda.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Access": {
       "roleAndPermissions": "Peran & Izin",

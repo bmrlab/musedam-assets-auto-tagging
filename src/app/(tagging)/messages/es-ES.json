@@ -298,7 +298,19 @@
       "applyAllProgress": "Aplicando {done} / {total}",
       "applyAllStop": "Detener",
       "applyAllStopping": "Deteniendo...",
-      "applyAllStopped": "Detenido tras procesar {count} recursos. El resto sigue pendiente."
+      "applyAllStopped": "Detenido tras procesar {count} recursos. El resto sigue pendiente.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Settings": {
       "AIRecognition": {

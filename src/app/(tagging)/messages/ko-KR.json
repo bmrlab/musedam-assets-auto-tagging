@@ -298,7 +298,19 @@
       "applyAllProgress": "적용 중 {done} / {total}",
       "applyAllStop": "중지",
       "applyAllStopping": "중지하는 중...",
-      "applyAllStopped": "소재 {count}개를 처리한 뒤 중지했습니다. 나머지는 대기 중으로 남아 있습니다."
+      "applyAllStopped": "소재 {count}개를 처리한 뒤 중지했습니다. 나머지는 대기 중으로 남아 있습니다.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Settings": {
       "AIRecognition": {

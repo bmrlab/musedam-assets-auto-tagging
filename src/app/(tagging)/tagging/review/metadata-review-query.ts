@@ -1,10 +1,19 @@
 import type { MetadataSource } from "@/lib/metadata/types";
 import type { Prisma, TaggingAuditStatus } from "@/prisma/client";
+import {
+  reviewTimeRangeStart,
+  type ReviewSortField,
+  type ReviewSortOrder,
+  type ReviewTimeRange,
+} from "./review-time-sort";
 export type MetadataReviewFilters = {
   status: TaggingAuditStatus | "all";
   source: MetadataSource | "all";
   confidence: "all" | "high" | "medium" | "low";
-  time: "all" | "today" | "week" | "month";
+  time: ReviewTimeRange;
+  completedTime?: ReviewTimeRange;
+  sortField?: ReviewSortField;
+  sortOrder?: ReviewSortOrder;
   search: string;
 };
 export const defaultMetadataReviewFilters: MetadataReviewFilters = {
@@ -12,6 +21,9 @@ export const defaultMetadataReviewFilters: MetadataReviewFilters = {
   source: "all",
   confidence: "all",
   time: "all",
+  completedTime: "all",
+  sortField: "initiated",
+  sortOrder: "desc",
   search: "",
 };
 export function metadataReviewWhere(
@@ -25,6 +37,10 @@ export function metadataReviewWhere(
     !["all", "basicInfo", "materializedPath", "contentAnalysis"].includes(filters.source) ||
     !["all", "high", "medium", "low"].includes(filters.confidence) ||
     !["all", "today", "week", "month"].includes(filters.time) ||
+    (filters.completedTime !== undefined &&
+      !["all", "today", "week", "month"].includes(filters.completedTime)) ||
+    (filters.sortField !== undefined && !["initiated", "completed"].includes(filters.sortField)) ||
+    (filters.sortOrder !== undefined && !["asc", "desc"].includes(filters.sortOrder)) ||
     typeof filters.search !== "string" ||
     filters.search.length > 200
   )
@@ -43,12 +59,14 @@ export function metadataReviewWhere(
             : { lt: 60 }),
       },
     });
-  if (filters.time !== "all") {
-    const since = new Date(now);
-    if (filters.time === "today") since.setHours(0, 0, 0, 0);
-    else since.setDate(since.getDate() - (filters.time === "week" ? 7 : 30));
-    AND.push({ queueItem: { createdAt: { gte: since } } });
+  const queueTime: Prisma.TaggingQueueItemWhereInput = {};
+  const initiatedStart = reviewTimeRangeStart(filters.time, now);
+  if (initiatedStart) queueTime.createdAt = { gte: initiatedStart };
+  const completedStart = reviewTimeRangeStart(filters.completedTime ?? "all", now);
+  if (completedStart) {
+    queueTime.endsAt = { gte: completedStart };
   }
+  if (Object.keys(queueTime).length) AND.push({ queueItem: queueTime });
   const search = filters.search.trim();
   if (search)
     AND.push({

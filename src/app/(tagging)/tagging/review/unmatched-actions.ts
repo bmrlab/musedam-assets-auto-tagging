@@ -28,7 +28,7 @@ export async function fetchUnmatchedReviewAssets(
       person: features.featurePerson,
     };
     const [rows, totals] = await Promise.all([
-      prisma.$queryRaw<{ queueId: number; assetObjectId: number; createdAt: Date }[]>(
+      prisma.$queryRaw<{ queueId: number; assetObjectId: number; createdAt: Date; endsAt: Date | null }[]>(
         unmatchedQuery(team.id, filters, capabilities, page, pageSize),
       ),
       prisma.$queryRaw<{ total: number }[]>(
@@ -43,7 +43,7 @@ export async function fetchUnmatchedReviewAssets(
       total: totals[0]?.total ?? 0,
       assets: rows.flatMap((row) => {
         const asset = assets.find((asset) => asset.id === row.assetObjectId);
-        return asset ? [{ assetObject: asset, createdAt: row.createdAt }] : [];
+        return asset ? [{ assetObject: asset, createdAt: row.createdAt, endsAt: row.endsAt }] : [];
       }),
     };
   });

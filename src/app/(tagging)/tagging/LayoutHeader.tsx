@@ -20,13 +20,16 @@ export function LayoutHeader() {
   return (
     <header
       className={cn(
-        "mt-[22px] ml-2 px-3 rounded-full",
-        "flex shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-[[data-collapsible=icon]]/sidebar-wrapper:h-12",
+        "mt-[22px] px-3 md:px-5",
+        "flex w-full shrink-0 items-center justify-between gap-3 transition-[width,height] ease-linear group-has-[[data-collapsible=icon]]/sidebar-wrapper:h-12",
         hidesPageTitle && "md:hidden",
       )}
     >
-      <SidebarTrigger className="md:hidden" />
-      {!hidesPageTitle && <h1 className="text-xl font-semibold">{activeTitle}</h1>}
+      <div className="flex min-w-0 items-center gap-2">
+        <SidebarTrigger className="md:hidden" />
+        {!hidesPageTitle && <h1 className="text-xl font-semibold">{activeTitle}</h1>}
+      </div>
+      <div id="tagging-header-actions" className="flex shrink-0 items-center gap-2" />
     </header>
   );
 }

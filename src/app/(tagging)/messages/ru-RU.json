@@ -298,7 +298,19 @@
       "applyAllProgress": "Применение {done} / {total}",
       "applyAllStop": "Остановить",
       "applyAllStopping": "Остановка...",
-      "applyAllStopped": "Остановлено после обработки {count} материалов. Остальные по-прежнему ожидают проверки."
+      "applyAllStopped": "Остановлено после обработки {count} материалов. Остальные по-прежнему ожидают проверки.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Settings": {
       "AIRecognition": {

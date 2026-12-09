@@ -1,14 +1,14 @@
 "use client";
 import { Button } from "@/components/ui/button";
-import { ClockCircleIcon } from "@/components/ui/icons";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { MetadataPrediction } from "@/lib/metadata/types";
 import { cn } from "@/lib/utils";
 import { CheckIcon, TablePropertiesIcon, XIcon } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { ReviewConfidence } from "./components/ReviewConfidence";
 import { ReviewEvidenceDetails } from "./components/ReviewEvidenceDetails";
 import { ReviewEvidenceDropdown } from "./components/ReviewEvidenceDropdown";
+import { ReviewQueueTimes } from "./ReviewTimeControls";
 export type MetadataSuggestion = {
   id: number;
   status: string;
@@ -18,18 +18,19 @@ export type MetadataSuggestion = {
 export function MetadataReviewSuggestions({
   rows,
   createdAt,
+  endsAt,
   busy,
   excludedIds = [],
   onToggle,
 }: {
   rows: MetadataSuggestion[];
   createdAt?: Date | string;
+  endsAt?: Date | string | null;
   busy?: boolean;
   excludedIds?: number[];
   onToggle: (id: number) => void;
 }) {
   const t = useTranslations("Tagging.Metadata");
-  const locale = useLocale();
   const tr = useTranslations("Tagging.Review");
   const sources = {
     basicInfo: "sourceBasicInfo",
@@ -43,20 +44,7 @@ export function MetadataReviewSuggestions({
         <h3 className="font-medium">{t("aiTitle")}</h3>
         <span className="text-xs text-basic-5 dark:text-basic-6">{t("fillHint")}</span>
         {createdAt && (
-          <time
-            dateTime={new Date(createdAt).toISOString()}
-            className="ml-auto flex items-center gap-1 text-xs text-basic-5 dark:text-basic-6"
-          >
-            <ClockCircleIcon className="size-4" />
-            {new Intl.DateTimeFormat(locale, {
-              year: "numeric",
-              month: "2-digit",
-              day: "2-digit",
-              hour: "2-digit",
-              minute: "2-digit",
-              hour12: false,
-            }).format(new Date(createdAt))}
-          </time>
+          <ReviewQueueTimes createdAt={createdAt} endsAt={endsAt} className="ml-auto" />
         )}
       </div>
       {!rows.length && <p className="text-[13px] text-basic-5 dark:text-basic-6">{t("empty")}</p>}

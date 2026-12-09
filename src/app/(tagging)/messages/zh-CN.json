@@ -1007,7 +1007,19 @@
       "applyAllProgress": "正在应用 {done} / {total}",
       "applyAllStop": "停止",
       "applyAllStopping": "正在停止...",
-      "applyAllStopped": "已停止，本次处理了 {count} 个素材，其余仍为待审核。"
+      "applyAllStopped": "已停止，本次处理了 {count} 个素材，其余仍为待审核。",
+      "taggingCompletedTime": "打标完成时间",
+      "taggingInitiatedShort": "发起",
+      "taggingCompletedShort": "完成",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "时间筛选",
+      "sortMethod": "排序方式",
+      "sortByInitiated": "发起时间",
+      "sortByCompleted": "完成时间",
+      "sortAsc": "升序(旧→新)",
+      "sortDesc": "降序(新→旧)",
+      "sortAscShort": "升序",
+      "sortDescShort": "降序"
     },
     "Access": {
       "roleAndPermissions": "角色与权限",

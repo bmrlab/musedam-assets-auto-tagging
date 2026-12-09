@@ -298,7 +298,19 @@
       "applyAllProgress": "Aplicando {done} / {total}",
       "applyAllStop": "Parar",
       "applyAllStopping": "Parando...",
-      "applyAllStopped": "Parado após processar {count} ativos. O restante continua pendente."
+      "applyAllStopped": "Parado após processar {count} ativos. O restante continua pendente.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Settings": {
       "AIRecognition": {

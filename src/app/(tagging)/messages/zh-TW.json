@@ -298,7 +298,19 @@
       "applyAllProgress": "正在套用 {done} / {total}",
       "applyAllStop": "停止",
       "applyAllStopping": "正在停止...",
-      "applyAllStopped": "已停止，本次處理了 {count} 個素材，其餘仍為待審核。"
+      "applyAllStopped": "已停止，本次處理了 {count} 個素材，其餘仍為待審核。",
+      "taggingCompletedTime": "打標完成時間",
+      "taggingInitiatedShort": "發起",
+      "taggingCompletedShort": "完成",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "時間篩選",
+      "sortMethod": "排序方式",
+      "sortByInitiated": "發起時間",
+      "sortByCompleted": "完成時間",
+      "sortAsc": "升序(舊→新)",
+      "sortDesc": "降序(新→舊)",
+      "sortAscShort": "升序",
+      "sortDescShort": "降序"
     },
     "Settings": {
       "AIRecognition": {

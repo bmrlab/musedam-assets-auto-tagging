@@ -669,7 +669,19 @@
       "applyAllProgress": "กำลังใช้ {done} / {total}",
       "applyAllStop": "หยุด",
       "applyAllStopping": "กำลังหยุด...",
-      "applyAllStopped": "หยุดแล้วหลังจากประมวลผลสื่อ {count} รายการ ส่วนที่เหลือยังรอตรวจสอบ"
+      "applyAllStopped": "หยุดแล้วหลังจากประมวลผลสื่อ {count} รายการ ส่วนที่เหลือยังรอตรวจสอบ",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Access": {
       "roleAndPermissions": "บทบาทและสิทธิ์",

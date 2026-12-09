@@ -923,7 +923,19 @@
       "applyAllProgress": "Stosowanie {done} / {total}",
       "applyAllStop": "Zatrzymaj",
       "applyAllStopping": "Zatrzymywanie...",
-      "applyAllStopped": "Zatrzymano po przetworzeniu {count} zasobów. Pozostałe nadal oczekują."
+      "applyAllStopped": "Zatrzymano po przetworzeniu {count} zasobów. Pozostałe nadal oczekują.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Access": {
       "roleAndPermissions": "Rola i uprawnienia",

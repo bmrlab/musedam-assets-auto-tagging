@@ -65,6 +65,14 @@ import {
 import { createTagReviewSnapshot, mergeAppliedBy, readAppliedBy } from "./tag-review";
 
 import { attachReviewQueues, reviewQueueItemsQuery } from "./review-list-data";
+import {
+  compareQueueSortTimes,
+  pushReviewTimeFilters,
+  reviewListOrderSql,
+  type ReviewSortField,
+  type ReviewSortOrder,
+  type ReviewTimeRange,
+} from "./review-time-sort";
 
 export type ReviewAvailableFeatureIds = {
   brand: string[];
@@ -234,12 +242,15 @@ export async function fetchAssetsWithAuditItems(
   statusFilter?: TaggingAuditStatus,
   confidenceFilter?: "high" | "medium" | "low",
   searchQuery?: string,
-  timeFilter?: "all" | "today" | "week" | "month",
+  timeFilter?: ReviewTimeRange,
   windowOffset: number = 0,
   windowLimit?: number,
   content: "all" | "tags" | "features" = "all",
   /** ISO time; only audit items created at or before it are listed. */
   createdBefore?: string,
+  completedTimeFilter?: ReviewTimeRange,
+  sortField: ReviewSortField = "initiated",
+  sortOrder: ReviewSortOrder = "desc",
 ): Promise<
   ServerActionResult<{
     assets: AssetWithAuditItemsBatch[];
@@ -334,29 +345,11 @@ export async function fetchAssetsWithAuditItems(
         )`);
       }
 
-      // 添加时间筛选逻辑
-      if (timeFilter && timeFilter !== "all") {
-        const now = new Date();
-        let startDate: Date;
-
-        switch (timeFilter) {
-          case "today":
-            startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-            break;
-          case "week":
-            startDate = new Date(now);
-            startDate.setDate(now.getDate() - now.getDay());
-            startDate.setHours(0, 0, 0, 0);
-            break;
-          case "month":
-            startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-            break;
-          default:
-            startDate = new Date(0); // 默认不限制
-        }
-
-        conditions.push(Prisma.sql`q."createdAt" >= ${startDate}`);
-      }
+      pushReviewTimeFilters(conditions, timeFilter, completedTimeFilter);
+      const listOrderSql = reviewListOrderSql(
+        sortField === "completed" ? "completed" : "initiated",
+        sortOrder === "asc" ? "asc" : "desc",
+      );
       if (createdBefore !== undefined) {
         const cutoff = new Date(createdBefore);
         if (Number.isNaN(cutoff.getTime())) throw new Error("Invalid createdBefore");
@@ -392,7 +385,7 @@ export async function fetchAssetsWithAuditItems(
           JOIN "TaggingQueueItem" q ON q."id" = a."queueItemId"
           WHERE ${whereSql}
           GROUP BY a."assetObjectId"
-          ORDER BY MAX(q."createdAt") DESC, a."assetObjectId" DESC
+          ORDER BY ${listOrderSql}
           LIMIT ${take} OFFSET ${offset}
         `,
         ),
@@ -653,12 +646,10 @@ export async function fetchAssetsWithAuditItems(
         // 过滤掉没有审核项的 batch（所有审核项都被过滤掉了）
         const filteredBatch = batch.filter((group) => group.taggingAuditItems.length > 0);
 
-        // 将同一资产内的不同队列分组按创建时间降序排序（最新在前）
-        filteredBatch.sort((a, b) => {
-          const ta = new Date(a.queueItem.createdAt).getTime();
-          const tb = new Date(b.queueItem.createdAt).getTime();
-          return tb - ta;
-        });
+        // 同一资产内多批次与列表排序字段/方向一致
+        filteredBatch.sort((a, b) =>
+          compareQueueSortTimes(a.queueItem, b.queueItem, sortField, sortOrder),
+        );
 
         // const finalBatch = filteredBatch;
 

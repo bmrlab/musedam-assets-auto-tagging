@@ -298,7 +298,19 @@
       "applyAllProgress": "Wird angewendet {done} / {total}",
       "applyAllStop": "Stoppen",
       "applyAllStopping": "Wird gestoppt...",
-      "applyAllStopped": "Gestoppt nach {count} verarbeiteten Assets. Die übrigen bleiben ausstehend."
+      "applyAllStopped": "Gestoppt nach {count} verarbeiteten Assets. Die übrigen bleiben ausstehend.",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Settings": {
       "AIRecognition": {

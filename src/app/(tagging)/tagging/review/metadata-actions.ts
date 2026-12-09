@@ -176,30 +176,39 @@ export async function fetchMetadataReviewAssets(
         matches.map((asset) => asset.id),
       );
     }
-    const [groups, count] = await Promise.all([
-      prisma.metadataAuditItem.groupBy({
-        by: ["assetObjectId"],
-        where,
-        _max: { createdAt: true },
-        orderBy: [{ _max: { createdAt: "desc" } }, { assetObjectId: "desc" }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-      prisma.metadataAuditItem.groupBy({ by: ["assetObjectId"], where }),
-    ]);
-    const rows = groups.length
+    const sortField = filters.sortField ?? "initiated";
+    const sortOrder = filters.sortOrder ?? "desc";
+    const counted = await prisma.metadataAuditItem.groupBy({ by: ["assetObjectId"], where });
+    const allAssetIds = counted.map((group) => group.assetObjectId);
+    if (!allAssetIds.length) return { assets: [], total: 0 };
+    const sortExpr =
+      sortField === "completed" ? Prisma.sql`MAX(q."endsAt")` : Prisma.sql`MAX(q."createdAt")`;
+    const sortDir = sortOrder === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+    const sortNulls = sortField === "completed" ? Prisma.sql`NULLS LAST` : Prisma.empty;
+    const pageRows = await prisma.$queryRaw<{ assetObjectId: number }[]>(Prisma.sql`
+      SELECT a."assetObjectId"
+      FROM "MetadataAuditItem" a
+      JOIN "TaggingQueueItem" q ON q."id" = a."queueItemId"
+      WHERE a."teamId" = ${team.id}
+        AND a."assetObjectId" IN (${Prisma.join(allAssetIds)})
+      GROUP BY a."assetObjectId"
+      ORDER BY ${sortExpr} ${sortDir} ${sortNulls}, a."assetObjectId" DESC
+      LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
+    `);
+    const pageIds = pageRows.map((row) => row.assetObjectId);
+    const rows = pageIds.length
       ? await prisma.metadataAuditItem.findMany({
-          where: { ...where, assetObjectId: { in: groups.map((g) => g.assetObjectId) } },
+          where: { ...where, assetObjectId: { in: pageIds } },
           include: {
             assetObject: { select: { id: true, name: true, slug: true, extra: true } },
-            queueItem: { select: { createdAt: true } },
+            queueItem: { select: { createdAt: true, endsAt: true } },
           },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         })
       : [];
     const assets = await Promise.all(
-      groups.map(async (group) => {
-        const items = rows.filter((row) => row.assetObjectId === group.assetObjectId);
+      pageIds.map(async (assetObjectId) => {
+        const items = rows.filter((row) => row.assetObjectId === assetObjectId);
         const asset = items[0].assetObject;
         const context = await fetchMetadataContext(
           team,
@@ -208,6 +217,7 @@ export async function fetchMetadataReviewAssets(
         return {
           assetObject: asset,
           createdAt: items[0].queueItem.createdAt,
+          endsAt: items[0].queueItem.endsAt,
           rows: items.map((row) => {
             const prediction = row.prediction as unknown as MetadataPrediction;
             const current = context.fields.find((f) => f.fieldId === row.fieldId);
@@ -227,6 +237,6 @@ export async function fetchMetadataReviewAssets(
         };
       }),
     );
-    return { assets, total: count.length };
+    return { assets, total: counted.length };
   });
 }

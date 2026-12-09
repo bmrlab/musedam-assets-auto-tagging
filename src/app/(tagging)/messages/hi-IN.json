@@ -298,7 +298,19 @@
       "applyAllProgress": "लागू हो रहा है {done} / {total}",
       "applyAllStop": "रोकें",
       "applyAllStopping": "रोका जा रहा है...",
-      "applyAllStopped": "{count} एसेट संसाधित करने के बाद रोका गया। शेष लंबित हैं।"
+      "applyAllStopped": "{count} एसेट संसाधित करने के बाद रोका गया। शेष लंबित हैं।",
+      "taggingCompletedTime": "Tagging Completed Time",
+      "taggingInitiatedShort": "Started",
+      "taggingCompletedShort": "Finished",
+      "taggingCompletedMissing": "—",
+      "timeFilter": "Time filter",
+      "sortMethod": "Sort by",
+      "sortByInitiated": "Initiated time",
+      "sortByCompleted": "Completed time",
+      "sortAsc": "Ascending (old → new)",
+      "sortDesc": "Descending (new → old)",
+      "sortAscShort": "Asc",
+      "sortDescShort": "Desc"
     },
     "Settings": {
       "AIRecognition": {

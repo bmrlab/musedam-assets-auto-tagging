@@ -27,6 +27,7 @@ import { fetchMetadataReviewAssets, reviewMetadata } from "./metadata-actions";
 import { defaultMetadataReviewFilters, type MetadataReviewFilters } from "./metadata-review-query";
 import { applyMetadataReviewSelection } from "./metadata-review-selection";
 import { MetadataReviewSuggestions } from "./MetadataReviewSuggestions";
+import { ReviewSortMenu, ReviewTimeFilterMenu } from "./ReviewTimeControls";
 import type { ReviewStatus } from "./unmatched-query";
 type Data = Awaited<ReturnType<typeof fetchMetadataReviewAssets>>;
 export function MetadataReviewPanel({
@@ -252,17 +253,20 @@ export function MetadataReviewPanel({
             tr("allConfidence"),
             (value) => change("confidence", value as MetadataReviewFilters["confidence"]),
           )}
-          {dropdown(
-            filters.time,
-            [
-              ["all", tr("taggingInitiatedTime")],
-              ["today", tr("today")],
-              ["week", tr("thisWeek")],
-              ["month", tr("thisMonth")],
-            ],
-            tr("taggingInitiatedTime"),
-            (value) => change("time", value as MetadataReviewFilters["time"]),
-          )}
+          <ReviewTimeFilterMenu
+            initiated={filters.time}
+            completed={filters.completedTime ?? "all"}
+            triggerClassName="h-9"
+            onInitiatedChange={(value) => change("time", value)}
+            onCompletedChange={(value) => change("completedTime", value)}
+          />
+          <ReviewSortMenu
+            sortField={filters.sortField ?? "initiated"}
+            sortOrder={filters.sortOrder ?? "desc"}
+            triggerClassName="h-9"
+            onSortFieldChange={(value) => change("sortField", value)}
+            onSortOrderChange={(value) => change("sortOrder", value)}
+          />
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -381,6 +385,7 @@ export function MetadataReviewPanel({
                   <MetadataReviewSuggestions
                     rows={asset.rows}
                     createdAt={asset.createdAt}
+                    endsAt={asset.endsAt}
                     busy={disabled}
                     excludedIds={excludedIds}
                     onToggle={(id) => setExcludedIds(current => current.includes(id)
