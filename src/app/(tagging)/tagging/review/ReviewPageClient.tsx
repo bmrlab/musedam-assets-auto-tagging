@@ -340,21 +340,34 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
   };
 
   /** Shows the batch result; returns false when nothing could be added. */
-  const reportApproveCounts = (assetCount: number, { failedCount, deletedCount, changedCount, handledCount }: ApproveCounts) => {
+  const reportApproveCounts = (
+    assetCount: number,
+    { failedCount, deletedCount, changedCount, handledCount, skippedDeletedTagCount }: ApproveCounts,
+  ) => {
     const successCount = assetCount - failedCount - deletedCount - changedCount;
     const handledClause = handledCount > 0 ? t("batchAppliedByOthers", { count: handledCount }) : "";
+    const skippedTagsClause =
+      skippedDeletedTagCount > 0
+        ? t("tagsRemovedFromTreeSkipped", { count: skippedDeletedTagCount })
+        : "";
 
     if (changedCount > 0) {
       toast.warning(t("featureReviewChanged") + handledClause);
     } else if (deletedCount > 0 && successCount === 0 && failedCount === 0) {
       toast.warning(t("batchAssetsDeleted", { deletedCount }) + handledClause);
     } else if (failedCount === 0 && deletedCount === 0) {
-      toast.success(t("batchApproveSuccess") + handledClause);
+      toast.success(t("batchApproveSuccess") + skippedTagsClause + handledClause);
     } else if (successCount === 0 && deletedCount === 0) {
       toast.error(t("noCorrespondingTag"));
       return false;
     } else {
-      toast.warning(t("batchApprovePartialSuccess", { successCount }) + (failedCount > 0 ? t("batchFailedCount", { failedCount }) : "") + (deletedCount > 0 ? t("batchDeletedCount", { deletedCount }) : "") + handledClause);
+      toast.warning(
+        t("batchApprovePartialSuccess", { successCount }) +
+          (failedCount > 0 ? t("batchFailedCount", { failedCount }) : "") +
+          (deletedCount > 0 ? t("batchDeletedCount", { deletedCount }) : "") +
+          skippedTagsClause +
+          handledClause,
+      );
     }
     return true;
   };

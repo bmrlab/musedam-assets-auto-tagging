@@ -3,6 +3,7 @@ export type ApproveCounts = {
   deletedCount: number;
   changedCount: number;
   handledCount: number;
+  skippedDeletedTagCount: number;
 };
 
 export const emptyApproveCounts = (): ApproveCounts => ({
@@ -10,6 +11,7 @@ export const emptyApproveCounts = (): ApproveCounts => ({
   deletedCount: 0,
   changedCount: 0,
   handledCount: 0,
+  skippedDeletedTagCount: 0,
 });
 
 export function addApproveCounts(total: ApproveCounts, next: ApproveCounts) {
@@ -17,6 +19,7 @@ export function addApproveCounts(total: ApproveCounts, next: ApproveCounts) {
   total.deletedCount += next.deletedCount;
   total.changedCount += next.changedCount;
   total.handledCount += next.handledCount;
+  total.skippedDeletedTagCount += next.skippedDeletedTagCount;
 }
 
 /**

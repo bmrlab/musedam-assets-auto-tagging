@@ -310,7 +310,9 @@
       "sortAsc": "升序(舊→新)",
       "sortDesc": "降序(新→舊)",
       "sortAscShort": "升序",
-      "sortDescShort": "降序"
+      "sortDescShort": "降序",
+      "tagDeletedLabel": "已在標籤樹移除",
+      "tagsRemovedFromTreeSkipped": "，{count} 個標籤已在標籤樹移除，跳過打標"
     },
     "Settings": {
       "AIRecognition": {

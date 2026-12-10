@@ -58,8 +58,8 @@ vi.mock("@/lib/feature-library-server", () => ({
 }));
 vi.mock("@/musedam/assets", () => ({
   batchSyncAssetThumbnails: async () => {},
-  setAssetTagsToMuseDAM: vi.fn(),
-  setAssetsTagsItemsToMuseDAM: async () => [],
+  setAssetTagsToMuseDAM: async () => ({ skippedDeletedTagIds: [] }),
+  setAssetsTagsItemsToMuseDAM: async () => ({ failedAssetIds: [], skippedDeletedTagIds: [] }),
   syncSingleAssetFromMuseDAM: vi.fn(),
   bindFeatureMaterialToMuseDAM: vi.fn(),
   bindFeatureMaterialsToMuseDAM: async () => [],

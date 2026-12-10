@@ -710,7 +710,12 @@ export function ReviewItem({
           return;
         }
 
-        toast.success(t("applySuccess"));
+        const skippedDeletedTagCount = result.data?.skippedDeletedTagCount ?? 0;
+        toast.success(
+          skippedDeletedTagCount > 0
+            ? t("applySuccess") + t("tagsRemovedFromTreeSkipped", { count: skippedDeletedTagCount })
+            : t("applySuccess"),
+        );
         onSuccess?.();
       } catch (error: unknown) {
         console.error(error);
@@ -990,6 +995,11 @@ export function ReviewItem({
                             <div className="font-medium text-[13px] leading-[18px]">
                               {auditItem.tagPath.join(" > ")}
                             </div>
+                            {auditItem.tagDeleted ? (
+                              <span className="inline-flex items-center px-1 rounded-[3px] text-[10px] leading-4 border border-red-200 bg-red-50 text-red-600 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-400">
+                                {t("tagDeletedLabel")}
+                              </span>
+                            ) : null}
                             {auditItem.leafTagId && originByLeafTagId.get(auditItem.leafTagId) ? (
                               <span className="inline-flex items-center px-1 rounded-[3px] text-[10px] leading-4 border border-current/40 bg-background/60">
                                 {originByLeafTagId.get(auditItem.leafTagId) === "aspectRatio"

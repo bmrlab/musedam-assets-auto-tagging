@@ -54,7 +54,10 @@ vi.mock("@/lib/feature-library-server", () => ({
 }));
 vi.mock("@/musedam/assets", () => ({
   bindFeatureMaterialToMuseDAM: mocks.bind,
-  setAssetTagsToMuseDAM: mocks.setTags,
+  setAssetTagsToMuseDAM: async (...args: unknown[]) => {
+    await mocks.setTags(...args);
+    return { skippedDeletedTagIds: [] };
+  },
   setAssetsTagsItemsToMuseDAM: async ({
     items,
     append,
@@ -72,7 +75,7 @@ vi.mock("@/musedam/assets", () => ({
         team,
       });
     }
-    return [];
+    return { failedAssetIds: [], skippedDeletedTagIds: [] };
   },
   bindFeatureMaterialsToMuseDAM: async ({
     items,
@@ -403,6 +406,7 @@ beforeEach(() => {
       id,
       slug: `g/${id}`,
       name: `Tag ${id}`,
+      deletedAt: null,
       parent: null,
     })),
   );

@@ -1,4 +1,4 @@
-import { idToSlug } from "@/lib/slug";
+import { idToSlug, slugToId } from "@/lib/slug";
 import { buildParentSelect, buildTagNamePath, TagWithParentChain } from "@/lib/tagging/tag-level";
 import { AssetObjectTags } from "@/prisma/client";
 import prisma from "@/prisma/prisma";
@@ -10,7 +10,47 @@ import type {
 import { requestMuseDAMAPI } from "./lib";
 import type { QueryFeaturesByMaterialsOutput } from "./query-features-by-materials-types";
 import type { SaveFeatureToMuseDAMInput, SaveFeatureToMuseDAMOutput } from "./save-feature-types";
+import {
+  missingExpectedMuseDAMTagIds,
+  partitionMissingMuseDAMTagIds,
+} from "./tag-write-verify";
 import { MuseDAMID } from "./types";
+
+export {
+  missingExpectedMuseDAMTagIds,
+  partitionMissingMuseDAMTagIds,
+} from "./tag-write-verify";
+
+export type MuseDAMTagWriteVerifyResult = {
+  failedAssetIds: MuseDAMID[];
+  skippedDeletedTagIds: MuseDAMID[];
+};
+
+/** Active local tags that still map to the given MuseDAM tag ids. */
+async function aliveMuseDAMTagIdSet({
+  teamId,
+  musedamTagIds,
+}: {
+  teamId: number;
+  musedamTagIds: MuseDAMID[];
+}): Promise<Set<string>> {
+  if (musedamTagIds.length === 0) return new Set();
+  const slugs = [...new Set(musedamTagIds.map((id) => idToSlug("assetTag", id)))];
+  const tags = await prisma.assetTag.findMany({
+    where: { teamId, deletedAt: null, slug: { in: slugs } },
+    select: { slug: true },
+  });
+  const alive = new Set<string>();
+  for (const tag of tags) {
+    if (!tag.slug) continue;
+    try {
+      alive.add(slugToId("assetTag", tag.slug).toString());
+    } catch {
+      /* ignore malformed slug */
+    }
+  }
+  return alive;
+}
 
 /** 素材在多个文件夹时，各文件夹完整路径之间的分隔符（匹配与 prompt 都把它当普通文本）。 */
 const MATERIALIZED_PATH_SEPARATOR = " | ";
@@ -336,6 +376,29 @@ export async function batchSyncAssetThumbnails({
   return updatedBySlug;
 }
 
+async function fetchMuseDAMAssetsTagState({
+  team,
+  musedamAssetIds,
+}: {
+  team: { id: number; slug: string };
+  musedamAssetIds: MuseDAMID[];
+}): Promise<Map<string, { id: MuseDAMID; tags: { id: MuseDAMID; name: string }[] | null }>> {
+  if (musedamAssetIds.length === 0) return new Map();
+  const { apiKey: musedamTeamApiKey } = await retrieveTeamCredentials({ team });
+  const assets = await requestMuseDAMAPI<
+    Array<{ id: MuseDAMID; tags?: { id: MuseDAMID; name: string }[] | null }>
+  >("/api/muse/assets-by-ids", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${musedamTeamApiKey}` },
+    body: musedamAssetIds,
+  });
+  const byId = new Map<string, { id: MuseDAMID; tags: { id: MuseDAMID; name: string }[] | null }>();
+  for (const asset of Array.isArray(assets) ? assets : []) {
+    byId.set(asset.id.toString(), { id: asset.id, tags: asset.tags ?? null });
+  }
+  return byId;
+}
+
 export async function setAssetTagsToMuseDAM({
   musedamAssetId,
   musedamTagIds,
@@ -364,10 +427,29 @@ export async function setAssetTagsToMuseDAM({
       remove: !append,
     },
   });
-  return result;
+  // Open API may return success without persisting tags; refuse only when still-alive tags are missing.
+  const skippedDeletedTagIds: MuseDAMID[] = [];
+  if (musedamTagIds.length > 0) {
+    const byId = await fetchMuseDAMAssetsTagState({ team, musedamAssetIds: [musedamAssetId] });
+    const missing = missingExpectedMuseDAMTagIds(byId.get(musedamAssetId.toString())?.tags, musedamTagIds);
+    if (missing.length > 0) {
+      const alive = await aliveMuseDAMTagIdSet({ teamId: team.id, musedamTagIds: missing });
+      const { unresolvedAlive, removedFromTree } = partitionMissingMuseDAMTagIds({
+        missingTagIds: missing,
+        aliveTagIdSet: alive,
+      });
+      skippedDeletedTagIds.push(...removedFromTree);
+      if (unresolvedAlive.length > 0) {
+        throw new Error(
+          `MuseDAM tags were not applied for asset ${musedamAssetId.toString()} (missing ${unresolvedAlive.length})`,
+        );
+      }
+    }
+  }
+  return { result, skippedDeletedTagIds };
 }
 
-/** Per-asset tag write; returns failed MuseDAM asset ids. Max 50 items per call. */
+/** Per-asset tag write; returns failed asset ids and tags skipped because they left the tree. Max 50 items. */
 export async function setAssetsTagsItemsToMuseDAM({
   team,
   append,
@@ -376,8 +458,8 @@ export async function setAssetsTagsItemsToMuseDAM({
   team: { id: number; slug: string };
   append: boolean;
   items: Array<{ musedamAssetId: MuseDAMID; musedamTagIds: MuseDAMID[] }>;
-}): Promise<MuseDAMID[]> {
-  if (items.length === 0) return [];
+}): Promise<MuseDAMTagWriteVerifyResult> {
+  if (items.length === 0) return { failedAssetIds: [], skippedDeletedTagIds: [] };
   const { apiKey: musedamTeamApiKey } = await retrieveTeamCredentials({ team });
   const failed = await requestMuseDAMAPI<Array<string | number>>("/api/muse/set-assets-tags-items", {
     method: "POST",
@@ -390,7 +472,29 @@ export async function setAssetsTagsItemsToMuseDAM({
       })),
     },
   });
-  return (failed ?? []).map((id) => MuseDAMID.from(id));
+  const failedIds = new Set(
+    (Array.isArray(failed) ? failed : []).map((id) => MuseDAMID.from(id).toString()),
+  );
+  // Items API verifies tag_material binding server-side. Re-check only that assets still exist;
+  // assets-by-ids tag payloads can lag ES and would false-fail still-alive writes.
+  const toConfirm = items.filter(
+    (item) => item.musedamTagIds.length > 0 && !failedIds.has(item.musedamAssetId.toString()),
+  );
+  if (toConfirm.length > 0) {
+    const byId = await fetchMuseDAMAssetsTagState({
+      team,
+      musedamAssetIds: toConfirm.map((item) => item.musedamAssetId),
+    });
+    for (const item of toConfirm) {
+      if (!byId.has(item.musedamAssetId.toString())) {
+        failedIds.add(item.musedamAssetId.toString());
+      }
+    }
+  }
+  return {
+    failedAssetIds: [...failedIds].map((id) => MuseDAMID.from(id)),
+    skippedDeletedTagIds: [],
+  };
 }
 
 export async function bindFeatureMaterialToMuseDAM({

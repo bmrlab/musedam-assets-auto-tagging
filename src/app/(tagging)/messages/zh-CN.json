@@ -1019,7 +1019,9 @@
       "sortAsc": "升序(旧→新)",
       "sortDesc": "降序(新→旧)",
       "sortAscShort": "升序",
-      "sortDescShort": "降序"
+      "sortDescShort": "降序",
+      "tagDeletedLabel": "已在标签树移除",
+      "tagsRemovedFromTreeSkipped": "，{count} 个标签已在标签树移除，跳过打标"
     },
     "Access": {
       "roleAndPermissions": "角色与权限",

@@ -166,10 +166,53 @@ export type AssetWithAuditItemsBatch = {
   batch: {
     queueItem: TaggingQueueItem;
     reviewSummary?: { reviewed: boolean; approved: number; rejected: number };
-    taggingAuditItems: (Omit<TaggingAuditItem, "tagPath"> & { tagPath: string[] })[];
+    taggingAuditItems: (Omit<TaggingAuditItem, "tagPath"> & {
+      tagPath: string[];
+      /** Soft-deleted or missing from the tag tree; shown after review completes. */
+      tagDeleted?: boolean;
+    })[];
   }[];
   onSuccess?: () => void;
 };
+
+/** Writable MuseDAM tags vs recommendations that left the local tag tree. */
+async function resolveApprovedMuseDAMTags({
+  teamId,
+  combinedApprovedTagIds,
+}: {
+  teamId: number;
+  combinedApprovedTagIds: number[];
+}): Promise<{
+  writableTags: Array<{ id: number; slug: string }>;
+  musedamTagIds: MuseDAMID[];
+  skippedDeletedTagIds: number[];
+}> {
+  if (combinedApprovedTagIds.length === 0) {
+    return { writableTags: [], musedamTagIds: [], skippedDeletedTagIds: [] };
+  }
+  const tags = await prisma.assetTag.findMany({
+    where: { teamId, id: { in: combinedApprovedTagIds } },
+    select: { id: true, slug: true, deletedAt: true },
+  });
+  const byId = new Map(tags.map((tag) => [tag.id, tag]));
+  const writableTags: Array<{ id: number; slug: string }> = [];
+  const skippedDeletedTagIds: number[] = [];
+  for (const id of new Set(combinedApprovedTagIds)) {
+    const tag = byId.get(id);
+    if (!tag || tag.deletedAt != null || !tag.slug) {
+      skippedDeletedTagIds.push(id);
+      continue;
+    }
+    writableTags.push({ id: tag.id, slug: tag.slug });
+  }
+  return {
+    writableTags,
+    musedamTagIds: Array.from(
+      new Set(writableTags.map((tag) => slugToId("assetTag", tag.slug))),
+    ),
+    skippedDeletedTagIds,
+  };
+}
 
 type BatchApproveAssetRef = Pick<AssetObject, "id" | "slug"> & {
   featureReviewVersions: FeatureReviewVersions;
@@ -565,6 +608,30 @@ export async function fetchAssetsWithAuditItems(
 
       const results: AssetWithAuditItemsBatch[] = [];
 
+      const leafTagIdsForDeleteCheck = [
+        ...new Set(
+          updatedAssetObjects.flatMap((asset) =>
+            asset.taggingAuditItems.flatMap((item) =>
+              item.leafTagId === null ? [] : [item.leafTagId],
+            ),
+          ),
+        ),
+      ];
+      const deletedLeafTagIds = new Set(
+        leafTagIdsForDeleteCheck.length === 0
+          ? []
+          : (
+              await prisma.assetTag.findMany({
+                where: {
+                  teamId,
+                  id: { in: leafTagIdsForDeleteCheck },
+                  deletedAt: { not: null },
+                },
+                select: { id: true },
+              })
+            ).map((tag) => tag.id),
+      );
+
       const updatedById = new Map(updatedAssetObjects.map((asset) => [asset.id, asset]));
       for (const assetObjectId of assetObjectIds) {
         const assetObject = updatedById.get(assetObjectId);
@@ -614,9 +681,14 @@ export async function fetchAssetsWithAuditItems(
             };
             batch.push(group);
           }
+          const pathSnapshot = Array.isArray(tagPath) && tagPath.length > 0;
           group.taggingAuditItems.push({
             tagPath: tagPath as string[],
             ...taggingAuditItem,
+            tagDeleted:
+              taggingAuditItem.leafTagId === null
+                ? pathSnapshot
+                : deletedLeafTagIds.has(taggingAuditItem.leafTagId),
           });
         }
         // rejected 审核项的取舍：这一批还有 pending 项（尚未应用）时保留，前端以虚线展示、可点对勾恢复；
@@ -731,7 +803,7 @@ export async function approveAuditItemsAction({
   manualFeatureKeys?: string[];
   manualTagIds?: number[];
   append?: boolean;
-}): Promise<ServerActionResult<void>> {
+}): Promise<ServerActionResult<{ skippedDeletedTagCount: number }>> {
   return withAuth(async ({ user, team: { id: teamId } }) => {
     let stage = "prepare";
     try {
@@ -876,28 +948,35 @@ export async function approveAuditItemsAction({
         ]),
       );
 
-      const approvedAsetTags = await prisma.assetTag.findMany({
-        where: {
-          deletedAt: null,
-          teamId,
-          id: {
-            in: combinedApprovedTagIds,
-          },
-          slug: {
-            not: null,
-          },
-        },
-        select: { id: true, slug: true },
-      });
-
-      const musedamTagIds = Array.from(
-        new Set(approvedAsetTags.map((tag) => slugToId("assetTag", tag.slug!))),
-      );
+      const {
+        writableTags: approvedAsetTags,
+        musedamTagIds,
+        skippedDeletedTagIds,
+      } = await resolveApprovedMuseDAMTags({ teamId, combinedApprovedTagIds });
+      // Tags removed from the tree are skipped successfully; only fail when nothing remains to apply.
+      if (
+        combinedApprovedTagIds.length > 0 &&
+        musedamTagIds.length === 0 &&
+        selectedFeatures.length === 0 &&
+        skippedDeletedTagIds.length === 0
+      ) {
+        throw new Error("Approved tags could not be resolved to MuseDAM tag ids");
+      }
 
       stage = "set-tags";
+      const skippedDeletedTagIdSet = new Set(skippedDeletedTagIds);
       if (musedamTagIds.length > 0 || !append) {
-        await setAssetTagsToMuseDAM({ musedamAssetId, musedamTagIds, team, append });
+        const writeResult = await setAssetTagsToMuseDAM({
+          musedamAssetId,
+          musedamTagIds,
+          team,
+          append,
+        });
+        for (const id of writeResult.skippedDeletedTagIds) {
+          skippedDeletedTagIdSet.add(Number(id.toString()));
+        }
       }
+      const writeSkippedDeletedTagCount = skippedDeletedTagIdSet.size;
       stage = "bind-features";
       for (const feature of selectedFeatures) {
         const bound = await bindFeatureMaterialToMuseDAM({
@@ -1040,7 +1119,7 @@ export async function approveAuditItemsAction({
 
       return {
         success: true,
-        data: undefined,
+        data: { skippedDeletedTagCount: writeSkippedDeletedTagCount },
       };
     } catch (error) {
       console.error("添加 AI 打标审核结果失败:", { teamId, assetSlug, stage }, error);
@@ -1215,6 +1294,7 @@ export async function batchApproveAuditItemsAction({
     deletedCount: number;
     changedCount: number;
     handledCount: number;
+    skippedDeletedTagCount: number;
   }>
 > {
   return withAuth(async ({ user, team: { id: teamId } }) => {
@@ -1229,6 +1309,7 @@ export async function batchApproveAuditItemsAction({
       let deletedCount = 0;
       let changedCount = 0;
       let handledCount = 0;
+      const skippedDeletedTagIdSet = new Set<number>();
       const settledAssetIds: number[] = [];
       const deletedAssetIds: number[] = [];
       const unseenAssetIds: number[] = [];
@@ -1306,7 +1387,7 @@ export async function batchApproveAuditItemsAction({
         selectedFeatures: ReturnType<typeof mergeManualReviewFeatures>;
         manualFeatures: ReturnType<typeof mergeManualReviewFeatures>;
         validatedManualTagIds: number[];
-        approvedAssetTags: Array<{ id: number; slug: string | null }>;
+        approvedAssetTags: Array<{ id: number; slug: string }>;
         finalAssetAuditItems: typeof auditItems;
         filteredOutAuditItems: typeof auditItems;
         currentGroups: Array<{
@@ -1448,23 +1529,22 @@ export async function batchApproveAuditItemsAction({
           ]),
         );
 
-        const approvedAssetTags = await prisma.assetTag.findMany({
-          where: {
-            deletedAt: null,
-            teamId,
-            id: {
-              in: combinedApprovedTagIds,
-            },
-            slug: {
-              not: null,
-            },
-          },
-          select: { id: true, slug: true },
-        });
-
-        const musedamTagIds = Array.from(
-          new Set(approvedAssetTags.map((tag) => slugToId("assetTag", tag.slug!))),
-        );
+        const {
+          writableTags: approvedAssetTags,
+          musedamTagIds,
+          skippedDeletedTagIds: assetSkippedDeletedTagIds,
+        } = await resolveApprovedMuseDAMTags({ teamId, combinedApprovedTagIds });
+        for (const id of assetSkippedDeletedTagIds) skippedDeletedTagIdSet.add(id);
+        // Tags removed from the tree are skipped successfully; fail only when nothing remains to apply.
+        if (
+          combinedApprovedTagIds.length > 0 &&
+          musedamTagIds.length === 0 &&
+          selectedFeatures.length === 0 &&
+          assetSkippedDeletedTagIds.length === 0
+        ) {
+          failedCount++;
+          continue;
+        }
 
         readyWrites.push({
           assetObject,
@@ -1485,7 +1565,8 @@ export async function batchApproveAuditItemsAction({
         const tagItems = readyWrites
           .filter((write) => write.musedamTagIds.length > 0 || !append)
           .map(({ musedamAssetId, musedamTagIds }) => ({ musedamAssetId, musedamTagIds }));
-        for (const id of await setAssetsTagsItemsToMuseDAM({ team, append, items: tagItems })) {
+        const tagWrite = await setAssetsTagsItemsToMuseDAM({ team, append, items: tagItems });
+        for (const id of tagWrite.failedAssetIds) {
           museFailedIds.add(id.toString());
         }
         const featureItems = readyWrites.flatMap(({ musedamAssetId, selectedFeatures }) =>
@@ -1648,7 +1729,13 @@ export async function batchApproveAuditItemsAction({
 
       return {
         success: true,
-        data: { failedCount, deletedCount, changedCount, handledCount },
+        data: {
+          failedCount,
+          deletedCount,
+          changedCount,
+          handledCount,
+          skippedDeletedTagCount: skippedDeletedTagIdSet.size,
+        },
       };
     } catch (error) {
       console.error("批量添加失败:", error);

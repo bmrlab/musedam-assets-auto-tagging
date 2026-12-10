@@ -681,7 +681,9 @@
       "sortAsc": "Ascending (old → new)",
       "sortDesc": "Descending (new → old)",
       "sortAscShort": "Asc",
-      "sortDescShort": "Desc"
+      "sortDescShort": "Desc",
+      "tagDeletedLabel": "Removed from tag tree",
+      "tagsRemovedFromTreeSkipped": ", {count} tags were removed from the tag tree and skipped"
     },
     "Access": {
       "roleAndPermissions": "บทบาทและสิทธิ์",
