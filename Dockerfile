@@ -19,6 +19,12 @@ RUN npm install -g pnpm@9.12.3
 RUN pnpm i --frozen-lockfile
 RUN pnpm exec prisma generate
 
+# Reuse the locked CLI without shipping the application's build dependencies.
+FROM deps AS migrations
+COPY scripts/prepare-migration-runtime.mjs ./scripts/prepare-migration-runtime.mjs
+RUN node scripts/prepare-migration-runtime.mjs /opt/prisma \
+    && pnpm --dir /opt/prisma install --offline --frozen-lockfile
+
 # Rebuild the source code only when needed
 FROM base AS builder
 WORKDIR /app
@@ -48,6 +54,7 @@ RUN set -eux; \
 WORKDIR /app
 
 ENV NODE_ENV=production
+ENV PATH="/opt/prisma/node_modules/.bin:${PATH}"
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
@@ -62,7 +69,10 @@ RUN chown nextjs:nodejs .next
 # https://nextjs.org/docs/advanced-features/output-file-tracing
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@prisma ./node_modules/@prisma
+COPY --from=migrations --chown=nextjs:nodejs /opt/prisma/node_modules /opt/prisma/node_modules
+COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
+COPY --from=builder --chown=nextjs:nodejs /app/src/prisma/client ./src/prisma/client
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/deploy ./scripts/deploy
 COPY ./load-apollo.sh /docker-load-apollo.sh
 RUN chmod +x /docker-load-apollo.sh
 
@@ -81,4 +91,4 @@ ENTRYPOINT ["/docker-load-apollo.sh"]
 
 # server.js is created by next build from the standalone output
 # https://nextjs.org/docs/pages/api-reference/next-config-js/output
-CMD HOSTNAME="0.0.0.0" node server.js
+CMD ["sh", "-c", "HOSTNAME=0.0.0.0 exec node server.js"]

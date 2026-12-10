@@ -1,5 +1,5 @@
 #!/bin/bash
-data=$(curl -s "$apollo_domain/configfiles/json/$APP_NAME/default/application/")
+data=$(curl -s "${apollo_domain%/}/configfiles/json/$APP_NAME/default/application")
 
 keys=$(echo "$data" | jq --raw-output '. | keys[]')
 for key in $keys; do
@@ -9,7 +9,5 @@ done
 
 export NODE_ENV=production
 
-echo "Running database migrations..."
-pnpm run db:deploy
-
-exec "$@"
+# Reuse the same migrate-then-start gate as Dockerfile.prod / task-workflow.
+exec /bin/sh scripts/deploy/docker-entrypoint.sh "$@"

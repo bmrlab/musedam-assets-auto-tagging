@@ -13,11 +13,11 @@
 
 ## 上线自动迁移与验收
 
-`Dockerfile.prod` 的 ENTRYPOINT 执行 `scripts/deploy/docker-entrypoint.sh`：先运行 `prisma migrate deploy --schema prisma/schema.prisma`，成功后才执行启动命令，失败则退出。CLI 从应用锁文件中单独打包到 `/opt/prisma`，无需启动时下载，也不需要把全部构建依赖放入生产镜像。须注入目标环境的 `DATABASE_URL`，账号具有迁移所需 DDL 权限，数据库支持现有 pgvector 迁移。已应用迁移不会重复执行；迁移锁竞争失败交由容器重启后重试，长迁移须为 startup probe 留足时间。
+`Dockerfile.prod` 与统一测试平台的 `Dockerfile`（经 `load-apollo.sh`）共用 `scripts/deploy/docker-entrypoint.sh`：先运行 `prisma migrate deploy --schema prisma/schema.prisma`，成功后才执行启动命令，失败则退出。CLI 从应用锁文件中单独打包到 `/opt/prisma`，无需启动时下载，也不需要把全部构建依赖放入生产镜像。须注入目标环境的 `DATABASE_URL`，账号具有迁移所需 DDL 权限，数据库支持现有 pgvector 迁移。已应用迁移不会重复执行；迁移锁竞争失败交由容器重启后重试，长迁移须为 startup probe 留足时间。
 
 推送 `v*` tag 后，GitHub Actions 在国内、海外依次检查入口未被 Deployment `command` 覆盖、更新镜像、等待最多 10 分钟完成 rollout、确认新镜像全部副本就绪，再在容器内运行 `scripts/deploy/verify-migrations.mjs`。该脚本在只读事务内检查镜像包含的所有迁移已完成且没有未处理的失败迁移。任一步失败则发布失败，国内失败时停止海外发布；成功结果写入 Actions Summary，迁移详情见步骤日志，不输出连接凭据或环境变量。发布凭据 `KUBE_CONFIG_MUSE_CLUSTER` 须具备原有 Deployment 更新权限，以及读取／观察 Deployment、列出／读取 Pod、调用 `pods/exec` 的权限。
 
-只覆盖 args／CMD 仍会执行迁移；覆盖 command／ENTRYPOINT 会绕过迁移，SaaS 发布流程对此拒绝放行。独立的 `Dockerfile.job` 保留用于首次安装、维护窗口及手工恢复。首次私有化或长期未升级的环境，继续按 [私有化部署指南](docs/private-deployment.md#3-迁移) 备份、演练；历史向量迁移不能仅凭启动成功判断数据重建影响。统一测试平台的 `Dockerfile`／Apollo 入口沿用原配置。
+只覆盖 args／CMD 仍会执行迁移；覆盖 command／ENTRYPOINT 会绕过迁移，SaaS 发布流程对此拒绝放行。独立的 `Dockerfile.job` 保留用于首次安装、维护窗口及手工恢复。首次私有化或长期未升级的环境，继续按 [私有化部署指南](docs/private-deployment.md#3-迁移) 备份、演练；历史向量迁移不能仅凭启动成功判断数据重建影响。两份 Web Dockerfile 与任务工作流一致：GitHub CI 用 `Dockerfile.prod`，GitLab／统一测试平台默认用 `Dockerfile`（Apollo + 8080），迁移门禁相同，同步远端时不要互相覆盖。
 
 工程验证可使用新建的本地 PostgreSQL 实例（不读取业务数据库连接）：
 
