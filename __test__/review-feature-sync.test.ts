@@ -8,6 +8,7 @@ import {
   selectReviewFeatures,
   type ReviewFeature,
 } from "@/app/(tagging)/tagging/review/feature-review";
+import { REVIEW_ITEMS_CHANGED } from "@/app/(tagging)/tagging/review/tag-review";
 import type { TaggingQueueItemResult } from "@/prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -446,6 +447,21 @@ describe("review feature synchronization", () => {
   it("requires the feature version before completing a feature-only review", async () => {
     const response = await approveAuditItemsAction({ ...input(), contentScope: "features", featureReviewVersions: {} });
     expect(response).toMatchObject({ success: false, message: FEATURE_REVIEW_CHANGED });
+    expect(mocks.bind).not.toHaveBeenCalled();
+    expect(mocks.prisma.taggingAuditItem.update).not.toHaveBeenCalled();
+  });
+
+  it("asks for a refreshed review when a rerun replaced the submitted item", async () => {
+    const staleInput = input();
+    const currentAudit = { ...audits[0], id: 2 };
+    mocks.prisma.taggingAuditItem.findMany.mockImplementationOnce(async ({ where }) =>
+      where.id.in.includes(currentAudit.id) ? [currentAudit] : [],
+    );
+
+    const response = await approveAuditItemsAction(staleInput);
+
+    expect(response).toMatchObject({ success: false, message: REVIEW_ITEMS_CHANGED });
+    expect(mocks.setTags).not.toHaveBeenCalled();
     expect(mocks.bind).not.toHaveBeenCalled();
     expect(mocks.prisma.taggingAuditItem.update).not.toHaveBeenCalled();
   });
@@ -991,7 +1007,7 @@ describe("review feature synchronization", () => {
     });
     queue.extra = { appliedBy: { userId: 3, name: "先处理的人", appliedAt: "2026-12-01T00:00:00.000Z" } };
     await batchApproveAuditItemsAction(batchInput());
-    expect(mocks.prisma.taggingQueueItem.update.mock.calls.at(-1)[0].data.extra.appliedBy).toMatchObject({
+    expect(mocks.prisma.taggingQueueItem.update.mock.calls.at(-1)?.[0].data.extra.appliedBy).toMatchObject({
       userId: 3,
       name: "先处理的人",
     });

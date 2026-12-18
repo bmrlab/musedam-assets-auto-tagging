@@ -974,6 +974,7 @@
       "applySuccess": "Applied successfully",
       "applyFailed": "Apply failed",
       "featureReviewChanged": "Feature details or related tags have changed. Review the refreshed results and click Add again.",
+      "reviewItemsChanged": "The review results have changed. Check the refreshed tags before clicking Add again.",
       "rejectConfirmTitle": "Operation Prompt",
       "rejectConfirmDescription": "Confirm to delete the AI tagging record of the asset \"{assetName}\"? This operation cannot be recovered, please proceed with caution.",
       "batchRejectConfirmDescription": "Confirm to delete the AI tagging record of {assetNum} assets? This operation cannot be recovered, please proceed with caution.",

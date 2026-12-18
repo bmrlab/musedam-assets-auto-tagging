@@ -194,6 +194,7 @@
       "allTime": "全時間",
       "applyFailed": "アプリケーションが失敗しました",
       "featureReviewChanged": "特徴情報または関連タグが変更されました。更新された結果を確認し、もう一度「追加」をクリックしてください。",
+      "reviewItemsChanged": "レビュー結果が更新されました。更新後のタグを確認してから、もう一度追加してください。",
       "applySuccess": "アプリケーションが正常に実行されました",
       "approved": "採用済み",
       "assetDeleted": "素材が削除されました",

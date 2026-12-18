@@ -636,6 +636,7 @@
       "applySuccess": "Appliqué avec succès",
       "applyFailed": "Échec de l'application",
       "featureReviewChanged": "Les caractéristiques ou les tags associés ont changé. Vérifiez les résultats actualisés, puis cliquez à nouveau sur Ajouter.",
+      "reviewItemsChanged": "Les résultats de la révision ont changé. Vérifiez les tags actualisés avant de cliquer à nouveau sur Ajouter.",
       "rejectConfirmTitle": "Invite d'opération",
       "rejectConfirmDescription": "Confirmer la suppression de l'enregistrement d'étiquetage IA de la ressource \"{assetName}\" ? Cette opération ne peut pas être récupérée, veuillez procéder avec prudence.",
       "batchRejectConfirmDescription": "Confirmer la suppression de l'enregistrement d'étiquetage IA de {assetNum} ressources ? Cette opération ne peut pas être récupérée, veuillez procéder avec prudence.",

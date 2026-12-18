@@ -62,7 +62,7 @@ import {
   loadReviewFeatureLibrary,
   searchReviewFeatureLibrary,
 } from "./feature-review-server";
-import { createTagReviewSnapshot, mergeAppliedBy, readAppliedBy } from "./tag-review";
+import { createTagReviewSnapshot, mergeAppliedBy, readAppliedBy, REVIEW_ITEMS_CHANGED } from "./tag-review";
 
 import { attachReviewQueues, reviewQueueItemsQuery } from "./review-list-data";
 import {
@@ -853,10 +853,10 @@ export async function approveAuditItemsAction({
         },
         include: { queueItem: true },
       });
-      if (
-        (manualTagIds.length > 0 && storedAuditItems.length === 0) ||
-        storedAuditItems.length !== new Set(auditItems.map(({ id }) => id)).size
-      ) {
+      if (storedAuditItems.length !== new Set(auditItems.map(({ id }) => id)).size) {
+        return { success: false, message: REVIEW_ITEMS_CHANGED };
+      }
+      if (manualTagIds.length > 0 && storedAuditItems.length === 0) {
         return { success: false, message: "Invalid review items" };
       }
       if (contentScope === "features" && storedAuditItems.some(row => row.queueItem

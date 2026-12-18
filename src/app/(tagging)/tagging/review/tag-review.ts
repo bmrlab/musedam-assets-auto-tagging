@@ -1,5 +1,7 @@
 import type { Prisma } from "@/prisma/client";
 
+export const REVIEW_ITEMS_CHANGED = "reviewItemsChanged";
+
 /** Provenance is recorded only after a review has been applied successfully. */
 export type ReviewTagSource = "existing" | "ai" | "manual" | "unknown";
 type TagReviewSnapshot = {

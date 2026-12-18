@@ -10,7 +10,7 @@ import { MetadataInlineReview } from "./MetadataInlineReview";
 import { reviewMetadata } from "./metadata-actions";
 import { BatchImageModeBadge } from "./components/BatchImageModeBadge";
 import { ReviewQueueTimes } from "./ReviewTimeControls";
-import { readAppliedBy } from "./tag-review";
+import { readAppliedBy, REVIEW_ITEMS_CHANGED } from "./tag-review";
 
 import { hasFeatureRecognitionFailure } from "@/lib/feature-decision/completion";
 
@@ -695,8 +695,8 @@ export function ReviewItem({
         });
 
         if (!result.success) {
-          if (result.message === FEATURE_REVIEW_CHANGED) {
-            toast.warning(t("featureReviewChanged"));
+          if (result.message === FEATURE_REVIEW_CHANGED || result.message === REVIEW_ITEMS_CHANGED) {
+            toast.warning(t(result.message));
             onSuccess?.();
             return;
           }

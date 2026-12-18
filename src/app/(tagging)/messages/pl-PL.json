@@ -890,6 +890,7 @@
       "applySuccess": "Zastosowano pomyślnie",
       "applyFailed": "Zastosowanie nie powiodło się",
       "featureReviewChanged": "Szczegóły cechy lub powiązane tagi uległy zmianie. Sprawdź odświeżone wyniki i ponownie kliknij Dodaj.",
+      "reviewItemsChanged": "Wyniki weryfikacji uległy zmianie. Sprawdź zaktualizowane tagi przed ponownym kliknięciem przycisku Dodaj.",
       "rejectConfirmTitle": "Monit operacji",
       "rejectConfirmDescription": "Potwierdź usunięcie rekordu tagowania AI zasobu \"{assetName}\"? Ta operacja nie może zostać przywrócona, postępuj ostrożnie.",
       "batchRejectConfirmDescription": "Potwierdź usunięcie rekordu tagowania AI {assetNum} zasobów? Ta operacja nie może zostać przywrócona, postępuj ostrożnie.",

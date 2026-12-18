@@ -931,6 +931,7 @@
       "applySuccess": "Berhasil diterapkan",
       "applyFailed": "Gagal menerapkan",
       "featureReviewChanged": "Detail fitur atau tag terkait telah berubah. Tinjau hasil yang diperbarui dan klik Tambah lagi.",
+      "reviewItemsChanged": "Hasil peninjauan telah berubah. Periksa tag yang diperbarui sebelum mengeklik Tambah lagi.",
       "rejectConfirmTitle": "Prompt Operasi",
       "rejectConfirmDescription": "Konfirmasi untuk menghapus catatan pelabelan AI dari aset \"{assetName}\"? Operasi ini tidak dapat dipulihkan, harap lanjutkan dengan hati-hati.",
       "batchRejectConfirmDescription": "Konfirmasi untuk menghapus catatan pelabelan AI dari {assetNum} aset? Operasi ini tidak dapat dipulihkan, harap lanjutkan dengan hati-hati.",

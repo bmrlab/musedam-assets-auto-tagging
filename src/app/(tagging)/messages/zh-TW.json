@@ -194,6 +194,7 @@
       "allTime": "全部時間",
       "applyFailed": "應用失敗",
       "featureReviewChanged": "特徵資訊或關聯標籤已變更，請查看重新整理後的結果，再點擊新增。",
+      "reviewItemsChanged": "審核結果已更新。請確認重新整理後的標籤，再點擊新增。",
       "applySuccess": "應用成功",
       "approved": "已採納",
       "assetDeleted": "素材已被刪除",

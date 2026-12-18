@@ -890,6 +890,7 @@
       "applySuccess": "Áp dụng thành công",
       "applyFailed": "Áp dụng thất bại",
       "featureReviewChanged": "Thông tin đặc trưng hoặc thẻ liên quan đã thay đổi. Hãy xem kết quả được cập nhật và nhấn Thêm lần nữa.",
+      "reviewItemsChanged": "Kết quả xét duyệt đã thay đổi. Hãy kiểm tra các nhãn đã cập nhật trước khi bấm Thêm lại.",
       "rejectConfirmTitle": "Thông báo thao tác",
       "rejectConfirmDescription": "Xác nhận xóa bản ghi gắn thẻ AI của tài sản \"{assetName}\"? Thao tác này không thể hoàn tác, vui lòng cân nhắc.",
       "batchRejectConfirmDescription": "Xác nhận xóa bản ghi gắn thẻ AI của {assetNum} tài sản? Thao tác này không thể hoàn tác, vui lòng cân nhắc.",

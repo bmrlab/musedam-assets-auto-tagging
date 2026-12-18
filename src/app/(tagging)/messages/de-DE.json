@@ -194,6 +194,7 @@
       "allTime": "Immer",
       "applyFailed": "Anwendung fehlgeschlagen",
       "featureReviewChanged": "Merkmalsdetails oder zugehörige Tags wurden geändert. Prüfen Sie die aktualisierten Ergebnisse und klicken Sie erneut auf Hinzufügen.",
+      "reviewItemsChanged": "Die Prüfergebnisse haben sich geändert. Prüfen Sie die aktualisierten Tags, bevor Sie erneut auf Hinzufügen klicken.",
       "applySuccess": "Erfolgreich angewendet",
       "approved": "Genehmigt",
       "assetDeleted": "Asset gelöscht",

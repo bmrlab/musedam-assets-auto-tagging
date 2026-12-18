@@ -890,6 +890,7 @@
       "applySuccess": "Başarıyla uygulandı",
       "applyFailed": "Uygulama başarısız",
       "featureReviewChanged": "Özellik bilgileri veya ilişkili etiketler değişti. Güncellenen sonuçları inceleyip tekrar Ekle seçeneğine tıklayın.",
+      "reviewItemsChanged": "İnceleme sonuçları değişti. Tekrar Ekle'ye tıklamadan önce güncellenen etiketleri kontrol edin.",
       "rejectConfirmTitle": "İşlem İsteği",
       "rejectConfirmDescription": "\"{assetName}\" varlığının AI etiketleme kaydını silmeyi onaylıyor musunuz? Bu işlem geri alınamaz, lütfen dikkatli ilerleyin.",
       "batchRejectConfirmDescription": "{assetNum} varlığın AI etiketleme kaydını silmeyi onaylıyor musunuz? Bu işlem geri alınamaz, lütfen dikkatli ilerleyin.",

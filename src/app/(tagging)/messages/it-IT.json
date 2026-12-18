@@ -636,6 +636,7 @@
       "applySuccess": "Applicato con successo",
       "applyFailed": "Applicazione fallita",
       "featureReviewChanged": "I dettagli della caratteristica o i tag associati sono cambiati. Controlla i risultati aggiornati e fai di nuovo clic su Aggiungi.",
+      "reviewItemsChanged": "I risultati della revisione sono cambiati. Controlla i tag aggiornati prima di fare di nuovo clic su Aggiungi.",
       "rejectConfirmTitle": "Prompt operazione",
       "rejectConfirmDescription": "Conferma di eliminare il record di etichettatura IA della risorsa \"{assetName}\"? Questa operazione non può essere recuperata, procedi con cautela.",
       "batchRejectConfirmDescription": "Conferma di eliminare il record di etichettatura IA di {assetNum} risorse? Questa operazione non può essere recuperata, procedi con cautela.",

@@ -974,6 +974,7 @@
       "applySuccess": "应用成功",
       "applyFailed": "应用失败",
       "featureReviewChanged": "特征信息或关联标签已变更，请查看刷新后的结果，再点击添加。",
+      "reviewItemsChanged": "审核结果已更新。请确认刷新后的标签，再点击添加。",
       "rejectConfirmTitle": "操作提示",
       "rejectConfirmDescription": "确认删除素材「{assetName}」的 AI 打标记录？此操作不可恢复，请谨慎操作。",
       "batchRejectConfirmDescription": "确认删除 {assetNum} 个素材的 AI 打标记录？此操作不可恢复，请谨慎操作。",

@@ -194,6 +194,7 @@
       "allTime": "Todo o Tempo",
       "applyFailed": "Aplicação falhou",
       "featureReviewChanged": "Os detalhes da característica ou as tags relacionadas mudaram. Confira os resultados atualizados e clique em Adicionar novamente.",
+      "reviewItemsChanged": "Os resultados da revisão mudaram. Confira as tags atualizadas antes de clicar em Adicionar novamente.",
       "applySuccess": "Aplicado com sucesso",
       "approved": "Aprovado",
       "assetDeleted": "Ativo excluído",
