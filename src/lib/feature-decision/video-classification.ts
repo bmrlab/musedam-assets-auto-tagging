@@ -111,6 +111,7 @@ export async function prepareVideoAssetEvidence(
 export async function classifyVideoAssetFeatures(
   input: Parameters<typeof prepareVideoAssetEvidence>[0] & {
     prepareVideo?: () => ReturnType<typeof prepareVideoAssetEvidence>;
+    retrievalDeadlineAt?: number;
   },
 ) {
   const prepared = await (input.prepareVideo?.() ?? prepareVideoAssetEvidence(input));
@@ -121,7 +122,12 @@ export async function classifyVideoAssetFeatures(
     signal: AbortSignal.any([prepared.video.signal, decisionSignal]),
     decisionSignal,
   } : prepared.video;
-  const result = await classifyAssetFeatures({ ...input, video });
+  const result = await classifyAssetFeatures({
+    ...input,
+    video: input.retrievalDeadlineAt === undefined
+      ? video
+      : { ...video, retrievalDeadlineAt: input.retrievalDeadlineAt },
+  });
   if (result.diagnostics.video) result.diagnostics.video.sampling = prepared.sampling;
   return result;
 }

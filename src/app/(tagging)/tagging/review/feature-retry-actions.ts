@@ -1,7 +1,7 @@
 "use server";
 import { withAuth } from "@/app/(auth)/withAuth";
 import { kickQueueProcessing } from "@/app/(tagging)/queue";
-import { hasFeatureRecognitionFailure } from "@/lib/feature-decision/completion";
+import { isFeatureRecognitionIncomplete } from "@/lib/feature-decision/completion";
 import { resolveFeatureClassificationFlags } from "@/lib/feature-library";
 import { getServerFeatureLibraryFeatures } from "@/lib/feature-library-server";
 import { assertTeamTaggingEnabled } from "@/lib/tagging/team-suspension";
@@ -62,7 +62,7 @@ export async function retryFeatures(sourceId: number) {
       if (
         !source.assetObject ||
         (source.status !== "completed" && !(extra?.featureRetryInPlace && source.status === "failed")) ||
-        !hasFeatureRecognitionFailure(result?.featureDecision) ||
+        !isFeatureRecognitionIncomplete(result?.featureDecision) ||
         isScopedFeatureReviewComplete(source)
       ) {
         throw Error("FEATURE_RETRY_UNAVAILABLE");

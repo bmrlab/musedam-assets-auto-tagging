@@ -1,3 +1,4 @@
+import { FeatureBudgetExceededError } from "@/lib/tagging/operation-budget";
 import { queueSleep } from "@/lib/tagging/queue-execution";
 // @vitest-environment node
 
@@ -741,4 +742,28 @@ it("completes using deterministic dimensions when ordinary prediction is empty",
       expect.objectContaining({ leafTagId: 12, score: 100, origin: "aspectRatio" }),
     ]) }),
   }) }));
+});
+
+it("retains ordinary tags when video retrieval times out before any frame completes", async () => {
+  mocks.mode = "llm";
+  mocks.predict.mockResolvedValue({ predictions: {}, tagsWithScore: [{
+    leafTagId: 99, tagPath: ["Scene"], confidenceBySources: { basicInfo: 0.9 }, score: 90,
+  }], extra: {} });
+  mocks.classifyVideo.mockImplementation(async input => {
+    input.onProgress("retrieval");
+    throw new FeatureBudgetExceededError(260_000);
+  });
+  await run({ extension: "mp4", downloadUrl: "https://example.test/video.mp4" }, { brand: true }, true);
+  expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
+    data: expect.objectContaining({
+      status: "completed",
+      result: expect.objectContaining({
+        outputTypes: expect.objectContaining({ tags: true, features: false }),
+        featureDecision: expect.objectContaining({
+          degradation: expect.objectContaining({ reason: "budget_exceeded" }),
+          progress: expect.objectContaining({ stage: "retrieval" }),
+        }),
+      }),
+    }),
+  }));
 });

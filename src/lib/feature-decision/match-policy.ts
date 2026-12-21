@@ -1,5 +1,6 @@
 import { hasFeatureRecognitionFailure } from "./completion";
-import type { FeatureDecisionDiagnostics } from "./types";
+import { matchProductsByAssetName } from "@/lib/product/product-name-match";
+import type { FeatureDecisionCandidate, FeatureDecisionDiagnostics, FeatureDecisionResponse } from "./types";
 import { meetsFeatureConfidenceThreshold } from "@/lib/tagging/feature-confidence";
 import type {
   TaggingBrandBestMatch,
@@ -116,4 +117,40 @@ export function getScoredFeaturePredictions(diagnostics: FeatureDecisionDiagnost
     !(match.candidateId.startsWith("logo:") && Array.isArray(match.evidence) && match.evidence.length > 0 &&
       match.evidence.every(evidence => evidence === "path") && !folderMatched.has(match.candidateId.slice(5))),
   );
+}
+
+/** A video similarity hit proposes an identity; it is not evidence of a visible product or mark. */
+export function filterVideoIdentityMatches(
+  result: FeatureDecisionResponse,
+  candidates: FeatureDecisionCandidate[],
+  input: { frameTimestamps: number[]; imageMode: boolean; ocr: string[]; fileName?: string },
+): FeatureDecisionResponse {
+  const byId = new Map(candidates.map(candidate => [candidate.candidateId, candidate]));
+  const products = candidates.filter(candidate => candidate.featureType === "product")
+    .map(candidate => ({ id: candidate.candidateId, name: candidate.name }));
+  const namedInOcr = new Set(matchProductsByAssetName(input.ocr.join(" "), products).map(product => product.id));
+  const namedInFile = new Set(matchProductsByAssetName(input.fileName ?? "", products).map(product => product.id));
+  const matches = result.matches.filter(match => {
+    const candidate = byId.get(match.candidateId);
+    if (!candidate) return false;
+    if (candidate.featureType === "ip") return true;
+    const evidence = new Set(match.evidence);
+    const timestamp = match.visualFrameIndex == null ? undefined
+      : input.frameTimestamps[match.visualFrameIndex - 1];
+    const frameSupportsCandidate = timestamp !== undefined &&
+      (!candidate.sampleTimes?.length || candidate.sampleTimes.includes(timestamp));
+    const visual = input.imageMode && Boolean(candidate.referenceImage) &&
+      evidence.has("visual") && frameSupportsCandidate;
+    if (candidate.featureType === "logo") {
+      return visual ||
+        (evidence.has("ocr") && Boolean(candidate.ocrMatch)) ||
+        (evidence.has("path") && Boolean(candidate.folderMatch));
+    }
+    const localized = candidate.regionEvidence?.some(region => !region.wholeAssetFallback);
+    return (visual && (localized || Boolean(candidate.metadataMatches?.length) ||
+        namedInOcr.has(candidate.candidateId))) ||
+      (evidence.has("ocr") && namedInOcr.has(candidate.candidateId)) ||
+      (evidence.has("filename") && namedInFile.has(candidate.candidateId));
+  });
+  return { outcome: matches.length ? "matched" : "no_match", matches };
 }

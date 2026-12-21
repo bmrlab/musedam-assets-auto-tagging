@@ -406,7 +406,8 @@ describe("single-attempt feature OCR and decision gateway", () => {
         response(
           JSON.stringify({
             ...validDecision,
-            matches: [{ ...match, evidence: [imageMode ? "visual" : "retrieval", "ocr"] }],
+            matches: [{ ...match, evidence: [imageMode ? "visual" : "retrieval", "ocr"],
+              ...(imageMode ? { visualFrameIndex: 2 } : {}), }],
           }),
         ),
       );

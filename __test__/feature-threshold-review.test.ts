@@ -2,9 +2,10 @@ import {
   getReviewFeatures,
   hydrateReviewFeatures,
 } from "@/app/(tagging)/tagging/review/feature-review";
-import { getAcceptedBrandMatches } from "@/lib/feature-decision/match-policy";
+import { filterVideoIdentityMatches, getAcceptedBrandMatches } from "@/lib/feature-decision/match-policy";
 import { normalizeFeatureThresholds } from "@/lib/tagging/feature-confidence";
 import { rethresholdFeatures } from "@/lib/tagging/rethreshold-features";
+import type { FeatureDecisionCandidate, FeatureDecisionMatch } from "@/lib/feature-decision/types";
 import type { TaggingQueueItemResult } from "@/prisma/client";
 import { describe, expect, it } from "vitest";
 const thresholds = { brand: 70, product: 55, ip: 80, person: 60 };
@@ -147,4 +148,28 @@ it("recovers scored product decisions outside the old region winner list and mak
   expect(getReviewFeatures(hydrateReviewFeatures(refreshed, new Map([["product:cream", feature]]))))
     .toEqual([expect.objectContaining(feature)]);
   expect(source.productRecommendation.matches).toEqual([]);
+});
+
+it("requires visible video evidence to cite a frame supporting that candidate", () => {
+  const product: FeatureDecisionCandidate = {
+    candidateId: "product:cream", classId: "cream", featureType: "product",
+    name: "瑷丝特兰每日保湿柔护屏障修护霜", typeName: "面霜",
+    similarity: 0.96, referenceImage: "product-reference", sampleTimes: [8],
+    regionEvidence: [{ regionId: "product:1", wholeAssetFallback: false,
+      similarity: 0.96, imageSimilarity: 0.96, descriptionSimilarity: 0 }],
+  };
+  const match: FeatureDecisionMatch = {
+    candidateId: product.candidateId, confidence: 90, reason: "可见 AESTURA 蓝白修护霜包装",
+    evidence: ["visual"], conflicts: [], specificityLimit: null, visualFrameIndex: 2,
+  };
+  const candidates = [product];
+  const input = { frameTimestamps: [0, 8], imageMode: true, ocr: [] };
+  expect(filterVideoIdentityMatches({ outcome: "matched", matches: [match] }, candidates, input).matches)
+    .toEqual([match]);
+  expect(filterVideoIdentityMatches({
+    outcome: "matched", matches: [{ ...match, visualFrameIndex: 1 }],
+  }, candidates, input)).toEqual({ outcome: "no_match", matches: [] });
+  expect(filterVideoIdentityMatches({
+    outcome: "matched", matches: [{ ...match, evidence: ["retrieval"] }],
+  }, candidates, input)).toEqual({ outcome: "no_match", matches: [] });
 });

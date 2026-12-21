@@ -315,12 +315,13 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
       });
       return { ...emptyApproveCounts(), failedCount: result.success ? 0 : chunk.length };
     }
-    await applyMetadataReviewSelection(
+    const metadata = await applyMetadataReviewSelection(
       chunk.flatMap(asset => asset.metadataReviews || []),
       chunk.flatMap(asset => excludedMetadataByAsset[asset.assetObject.id] ?? []),
       reviewMetadata,
     );
-    if (chunk.every(asset => !asset.batch.length)) return emptyApproveCounts();
+    const metadataCounts = metadata.skipped ? { skippedMetadataCount: metadata.skipped } : {};
+    if (chunk.every(asset => !asset.batch.length)) return { ...emptyApproveCounts(), ...metadataCounts };
     const result = await batchApproveAuditItemsAction({
       assetObjects: chunk.filter(asset => asset.batch.length > 0).map(({ assetObject, batch }) => ({
         id: assetObject.id,
@@ -335,14 +336,14 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
       append: true,
     });
     return result.success && result.data
-      ? result.data
-      : { ...emptyApproveCounts(), failedCount: chunk.length };
+      ? { ...result.data, ...metadataCounts }
+      : { ...emptyApproveCounts(), ...metadataCounts, failedCount: chunk.length };
   };
 
   /** Shows the batch result; returns false when nothing could be added. */
   const reportApproveCounts = (
     assetCount: number,
-    { failedCount, deletedCount, changedCount, handledCount, skippedDeletedTagCount }: ApproveCounts,
+    { failedCount, deletedCount, changedCount, handledCount, skippedDeletedTagCount, skippedMetadataCount }: ApproveCounts,
   ) => {
     const successCount = assetCount - failedCount - deletedCount - changedCount;
     const handledClause = handledCount > 0 ? t("batchAppliedByOthers", { count: handledCount }) : "";
@@ -351,12 +352,13 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
         ? t("tagsRemovedFromTreeSkipped", { count: skippedDeletedTagCount })
         : "";
 
+    const skippedMetadataClause = skippedMetadataCount ? ` ${tm("manualKept")}` : "";
     if (changedCount > 0) {
       toast.warning(t("featureReviewChanged") + handledClause);
     } else if (deletedCount > 0 && successCount === 0 && failedCount === 0) {
       toast.warning(t("batchAssetsDeleted", { deletedCount }) + handledClause);
     } else if (failedCount === 0 && deletedCount === 0) {
-      toast.success(t("batchApproveSuccess") + skippedTagsClause + handledClause);
+      toast.success(t("batchApproveSuccess") + skippedTagsClause + skippedMetadataClause + handledClause);
     } else if (successCount === 0 && deletedCount === 0) {
       toast.error(t("noCorrespondingTag"));
       return false;
@@ -366,6 +368,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
           (failedCount > 0 ? t("batchFailedCount", { failedCount }) : "") +
           (deletedCount > 0 ? t("batchDeletedCount", { deletedCount }) : "") +
           skippedTagsClause +
+          skippedMetadataClause +
           handledClause,
       );
     }
@@ -464,7 +467,7 @@ export default function ReviewPageClient({ metadataAvailable = false }: { metada
     } finally {
       setLoading(false);
     }
-  }, [selectedAssets, excludedMetadataByAsset, rejectedFeaturesByAsset, manualFeaturesByAsset, manualTagsByAsset, contentFilter, t, refreshDataWithFilters]);
+  }, [selectedAssets, excludedMetadataByAsset, rejectedFeaturesByAsset, manualFeaturesByAsset, manualTagsByAsset, contentFilter, t, tm, refreshDataWithFilters]);
 
   // 批量拒绝审核
   const handleBatchReject = useCallback(async () => {

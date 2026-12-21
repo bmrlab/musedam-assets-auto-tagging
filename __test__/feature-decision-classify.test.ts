@@ -192,13 +192,18 @@ describe("whole-asset feature decision orchestration", () => {
           bestMatch: second[1],
           noConfidentMatch: true,
         });
+      mocks.ocr.mockResolvedValue({ status: "completed", segments: ["later"] });
+      mocks.logos.mockResolvedValue([{ id: "later", name: "later", notes: "", images: [] }]);
       mocks.decision.mockResolvedValue({
         ocr: { status: "disabled", segments: [] },
         decision: {
           status: "completed",
           result: {
             outcome: "matched",
-            matches: [{ ...decisionMatch("later"), evidence: ["retrieval"] }],
+            matches: [
+              { ...decisionMatch("later"), evidence: ["ocr"] },
+              { ...decisionMatch("shared"), evidence: ["retrieval"] },
+            ],
           },
         },
       });
@@ -771,4 +776,31 @@ it("falls back from missing image references using the same retrieval, OCR and c
   expect(mocks.ocr).toHaveBeenCalledOnce();
   expect(mocks.decision).toHaveBeenCalledOnce();
   expect(mocks.decision.mock.calls[0][0].candidates.map((item: FeatureDecisionCandidate) => item.candidateId)).toEqual(["logo:first", "logo:lower"]);
+});
+
+it("keeps a completed frame when a different video frame exhausts the retrieval deadline", async () => {
+  mocks.detectLogo.mockResolvedValueOnce({ detections: [box(0)] })
+    .mockImplementationOnce(({ signal }) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }));
+  mocks.logo.mockResolvedValue({ topMatches: [logo("first")], bestMatch: logo("first"), noConfidentMatch: false });
+  mocks.ocr.mockResolvedValue({ status: "completed", segments: ["first"] });
+  mocks.logos.mockResolvedValue([{ id: "first", name: "first", notes: "", images: [] }]);
+  mocks.decision.mockResolvedValue({ ocr: { status: "completed", segments: ["first"] },
+    decision: { status: "completed", result: { outcome: "matched", matches: [
+      { ...decisionMatch("first"), evidence: ["ocr"] },
+    ] } } });
+  const result = await classifyAssetFeatures({
+    teamId: 1,
+    enabledTypes: ["logo"],
+    imageMode: false,
+    video: {
+      frames: [{ imageInput, timestamp: 0 }, { imageInput, timestamp: 8 }],
+      sourceImage: "", sheetColumns: 0, frameLoadFailures: 0,
+      signal: new AbortController().signal,
+      retrievalDeadlineAt: Date.now() + 150,
+    },
+  });
+  expect(result.diagnostics.video).toMatchObject({ framesRetrieved: 1, frameTimestamps: [0, 8] });
+  expect(result.brand?.matches?.map(({ assetLogoId }) => assetLogoId)).toEqual(["first"]);
 });

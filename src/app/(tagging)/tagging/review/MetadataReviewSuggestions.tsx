@@ -1,19 +1,35 @@
 "use client";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import type { MetadataPrediction } from "@/lib/metadata/types";
+import type { MetadataPrediction, MetadataWriteSkipReason } from "@/lib/metadata/types";
 import { cn } from "@/lib/utils";
 import { CheckIcon, TablePropertiesIcon, XIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { ReviewConfidence } from "./components/ReviewConfidence";
 import { ReviewEvidenceDetails } from "./components/ReviewEvidenceDetails";
 import { ReviewEvidenceDropdown } from "./components/ReviewEvidenceDropdown";
+import type { MetadataFieldStatus } from "./metadata-field-status";
 import { ReviewQueueTimes } from "./ReviewTimeControls";
+const skipReasonLabels: Record<MetadataWriteSkipReason | "unknown", string> = {
+  FIELD_REMOVED: "The field was removed.",
+  FIELD_DISABLED: "The field was disabled.",
+  AI_NOT_AVAILABLE: "The field configuration does not allow AI to fill it.",
+  OPTIONS_LIMIT_EXCEEDED: "The field has more options than AI filling supports.",
+  FIELD_VERSION_CHANGED: "The field configuration changed after the AI suggestion was generated.",
+  OPTION_UNAVAILABLE: "A suggested option was removed or became unavailable.",
+  VALUE_EXISTS: "The field already had a value when MuseDAM tried to write.",
+  EMPTY_VALUE: "The AI suggestion contained no value to write.",
+  LOOKUP_LOCKED: "A linked data source controls the field value.",
+  RULE_BLOCKED: "A metadata rule prevented this value from being written.",
+  unknown: "Historical data. No reason recorded.",
+};
+
 export type MetadataSuggestion = {
   id: number;
   status: string;
   prediction: MetadataPrediction;
   available?: boolean;
+  fieldStatus?: MetadataFieldStatus;
 };
 export function MetadataReviewSuggestions({
   rows,
@@ -50,7 +66,7 @@ export function MetadataReviewSuggestions({
       {!rows.length && <p className="text-[13px] text-basic-5 dark:text-basic-6">{t("empty")}</p>}
       <TooltipProvider>
         <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
-          {rows.map(({ id, status, prediction: item, available = true }) => {
+          {rows.map(({ id, status, prediction: item, available = true, fieldStatus }) => {
             const excluded = excludedIds.includes(id);
             const tone = excluded
               ? "border-dashed border-basic-4 bg-basic-2 text-basic-5 dark:text-basic-6"
@@ -66,12 +82,20 @@ export function MetadataReviewSuggestions({
                 className={cn(
                   "group flex min-w-0 flex-wrap items-center gap-2 rounded-md border p-3",
                   tone,
-                  !available && status === "pending" && "opacity-50",
+                  !available && !fieldStatus && status === "pending" && "opacity-50",
                 )}
               >
                 <span className="min-w-0 flex-1 basis-full sm:basis-auto [overflow-wrap:anywhere] text-[13px] leading-[22px]">
                   {label}
                 </span>
+                {fieldStatus && (
+                  <span className="inline-flex shrink-0 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-xs font-medium text-red-600 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+                    {t(fieldStatus === "disabled" ? "fieldDisabled" : "fieldMissing")}
+                  </span>
+                )}
+                {status === "approved" && item.reviewWriteSkipped && (
+                  <WriteSkippedBadge reason={item.reviewWriteSkipReason} />
+                )}
                 <span
                   role="meter"
                   aria-label={t("confidence")}
@@ -127,5 +151,21 @@ export function MetadataReviewSuggestions({
         </div>
       </TooltipProvider>
     </section>
+  );
+}
+
+function WriteSkippedBadge({ reason }: { reason?: MetadataWriteSkipReason }) {
+  const t = useTranslations("Tagging.Metadata");
+  const key = reason && Object.hasOwn(skipReasonLabels, reason) ? reason : "unknown";
+  const messageKey = `writeSkipReason.${key}` as const;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className="cursor-help rounded border border-basic-4 px-2 py-0.5 text-xs text-basic-5 focus-visible:outline-2 focus-visible:outline-primary-6 dark:text-basic-6">
+          {t("writeSkipped")}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72">{t.has(messageKey) ? t(messageKey) : skipReasonLabels[key]}</TooltipContent>
+    </Tooltip>
   );
 }

@@ -137,6 +137,7 @@ export async function runFeatureDecision(
     };
   }
   const chunks = batchFeatureCandidates(input.candidates);
+  const videoFrameCount = imageMode ? input.video?.frames.length : undefined;
   const model = process.env.FEATURE_DECISION_MODEL?.trim() ?? "";
   const work = pLimit(2);
   const batches = await Promise.all(
@@ -160,11 +161,11 @@ export async function runFeatureDecision(
               json_schema: {
                 name: "feature_decision",
                 strict: true,
-                schema: buildFeatureDecisionJsonSchema([...candidateIdsByReference.keys()]),
+                schema: buildFeatureDecisionJsonSchema([...candidateIdsByReference.keys()], videoFrameCount),
               },
             },
           } : {}),
-          parse: (text) => parseFeatureDecisionResponse(text, candidateIdsByReference, imageMode),
+          parse: (text) => parseFeatureDecisionResponse(text, candidateIdsByReference, imageMode, videoFrameCount),
           ...(input.signal ? { signal: input.signal } : {}),
         });
         return {

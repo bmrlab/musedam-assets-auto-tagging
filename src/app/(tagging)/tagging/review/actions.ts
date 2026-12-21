@@ -28,6 +28,7 @@ import {
   syncSingleAssetFromMuseDAM,
 } from "@/musedam/assets";
 import { requestMuseDAMAPI } from "@/musedam/lib";
+import { fetchMetadataFieldDefinitions } from "@/musedam/metadata";
 import type { MuseDAMMaterialFeatureSnapshot } from "@/musedam/query-features-by-materials-types";
 import { MuseDAMID } from "@/musedam/types";
 import {
@@ -62,6 +63,7 @@ import {
   loadReviewFeatureLibrary,
   searchReviewFeatureLibrary,
 } from "./feature-review-server";
+import { getMetadataFieldStatus, type MetadataFieldStatus } from "./metadata-field-status";
 import { createTagReviewSnapshot, mergeAppliedBy, readAppliedBy, REVIEW_ITEMS_CHANGED } from "./tag-review";
 
 import { attachReviewQueues, reviewQueueItemsQuery } from "./review-list-data";
@@ -156,6 +158,7 @@ async function buildAssetObjectTags(
 export type AssetWithAuditItemsBatch = {
   metadataReviews?: {
     id: number;
+    fieldStatus?: MetadataFieldStatus;
     status: TaggingAuditStatus;
     prediction: import("@/lib/metadata/types").MetadataPrediction;
   }[];
@@ -484,8 +487,12 @@ export async function fetchAssetsWithAuditItems(
         : [];
       const assetObjects = attachReviewQueues(assetRows, queues);
 
-      // 批量同步资产缩略图URL（防止签名过期）
       const team = { id: teamId, slug: teamSlug };
+      const metadataFieldsPromise =
+        content === "all" && assetRows.some((asset) => asset.metadataAuditItems?.length)
+          ? fetchMetadataFieldDefinitions(team).catch(() => undefined)
+          : undefined;
+      // 批量同步资产缩略图URL（防止签名过期）
       const materialIdByAssetObjectId = new Map<number, MuseDAMID>();
       if (hasEnabledFeatures) {
         for (const asset of assetObjects) {
@@ -633,6 +640,7 @@ export async function fetchAssetsWithAuditItems(
       );
 
       const updatedById = new Map(updatedAssetObjects.map((asset) => [asset.id, asset]));
+      const metadataFields = await metadataFieldsPromise;
       for (const assetObjectId of assetObjectIds) {
         const assetObject = updatedById.get(assetObjectId);
         if (!assetObject) continue;
@@ -754,6 +762,7 @@ export async function fetchAssetsWithAuditItems(
               (item) => ({
                 id: item.id,
                 status: item.status,
+                fieldStatus: getMetadataFieldStatus(metadataFields, item.fieldId),
                 prediction:
                   item.prediction as unknown as import("@/lib/metadata/types").MetadataPrediction,
               }),

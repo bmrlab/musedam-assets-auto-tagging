@@ -62,3 +62,16 @@ export const fetchMetadataValues = (team: Team, materialId: string) =>
   call<Record<string, Record<string, unknown>>>(team, "/api/muse/metadata-records-by-ids", {
     materialIds: [materialId],
   });
+
+/** The field list includes disabled definitions and is filtered by MuseDAM field visibility. */
+export async function fetchMetadataFieldDefinitions(team: Team) {
+  const { apiKey } = await retrieveTeamCredentials({ team });
+  const fields = await requestMuseDAMAPI<{ id: string; enabled?: boolean }[]>(
+    "/api/muse/metadata-fields",
+    { method: "GET", timeoutMs: 5000, headers: { Authorization: `Bearer ${apiKey}` } },
+  );
+  if (!Array.isArray(fields) || !fields.length || fields.some((field) => typeof field?.id !== "string")) {
+    return undefined;
+  }
+  return new Map(fields.map((field) => [field.id, field]));
+}

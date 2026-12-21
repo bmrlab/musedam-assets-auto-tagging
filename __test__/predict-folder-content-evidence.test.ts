@@ -4,6 +4,7 @@ vi.mock("server-only", () => ({}));
 
 import {
   calculateTagScore,
+  collapseAncestorTags,
   enhancePredictionsByBasicInfoHardMatch,
   enhancePredictionsByMaterializedPathHardMatch,
   enhancePredictionsByTagKeywordsHardMatch,
@@ -181,5 +182,43 @@ describe("folder words are evidence, not content recognition", () => {
     expect(calculateTagScore(result, { basicInfo: 0.2 })[0].score).toBeLessThan(
       calculateTagScore(result)[0].score,
     );
+  });
+});
+
+describe("configured keywords at each level of the channel tree", () => {
+  const channelTree = (keywords: string[] = []): TagWithChildren[] => [
+    {
+      id: 20, name: "渠道触点", extra: {}, children: [{
+        id: 21, name: "抖音", extra: { keywords: ["DY"], negativeKeywords: ["抖音"], siblingsExclusive: true },
+        children: [{ id: 22, name: "千川投放", extra: { keywords } }],
+      }],
+    },
+  ];
+  const fileName = "官方AI_DY_SWS_人参礼盒_Qianchuan_261217.mp4";
+
+  it("matches configured DY on the parent without inferring a child from the filename alias", () => {
+    const tagsTree = channelTree();
+    expect(enhancePredictionsByBasicInfoHardMatch([], tagsTree, fileName)).toEqual([]);
+    const result = enhancePredictionsByTagKeywordsHardMatch([], tagsTree, fileName);
+    expect(result).toEqual([{ source: "tagKeywords", tags: [{
+      leafTagId: 21, tagPath: ["渠道触点", "抖音"], confidence: 0.9, matchedKeywords: ["DY"],
+    }] }]);
+    expect(enhancePredictionsByTagKeywordsHardMatch([], tagsTree, "官方_DY_抖音.mp4")).toEqual([]);
+  });
+
+  it("treats the full child name as a literal match without splitting Chinese labels", () => {
+    const tagsTree = channelTree();
+    expect(enhancePredictionsByBasicInfoHardMatch([], tagsTree, "新品_千川.mp4")).toEqual([]);
+    expect(ids(enhancePredictionsByBasicInfoHardMatch([], tagsTree, "新品_千川投放.mp4"))).toEqual([22]);
+  });
+
+  it.each(["Qianchuan", "千川"])("allows an explicitly configured child alias %s to match its own tag", (alias) => {
+    const result = enhancePredictionsByTagKeywordsHardMatch(
+      [], channelTree(["Qianchuan", "千川"]), `官方AI_DY_SWS_${alias}_261217.mp4`,
+    );
+    expect(ids(result).sort()).toEqual([21, 22]);
+    expect(collapseAncestorTags(calculateTagScore(result))).toEqual([expect.objectContaining({
+      leafTagId: 22, tagPath: ["渠道触点", "抖音", "千川投放"], matchedKeywords: [alias],
+    })]);
   });
 });

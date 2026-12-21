@@ -135,7 +135,7 @@ export function parseOcrResponse(
   return parsed;
 }
 
-function featureDecisionResponseSchema(candidateId: z.ZodType<string>) {
+function featureDecisionResponseSchema(candidateId: z.ZodType<string>, videoFrameCount?: number) {
   return z.strictObject({
     outcome: z.enum(["matched", "no_match"]),
     matches: z.array(z.strictObject({
@@ -145,22 +145,27 @@ function featureDecisionResponseSchema(candidateId: z.ZodType<string>) {
       evidence: z.array(z.enum(["visual", "retrieval", "filename", "path", "ocr"])).min(1).max(5),
       conflicts: z.array(z.string()).max(20),
       specificityLimit: z.string().nullable(),
+      ...(videoFrameCount ? { visualFrameIndex: z.number().int().min(1).max(videoFrameCount).nullable() } : {}),
     })).max(15),
   });
 }
 
 const decisionResponseSchema = featureDecisionResponseSchema(z.string().min(1));
 
-export function buildFeatureDecisionJsonSchema(references: string[]) {
-  return z.toJSONSchema(featureDecisionResponseSchema(z.enum(references)), { target: "draft-7" });
+export function buildFeatureDecisionJsonSchema(references: string[], videoFrameCount?: number) {
+  return z.toJSONSchema(featureDecisionResponseSchema(z.enum(references), videoFrameCount), { target: "draft-7" });
 }
 
 export function parseFeatureDecisionResponse(
   content: string,
   candidateIdsByReference: ReadonlyMap<string, string>,
   imageMode = true,
+  videoFrameCount?: number,
 ): FeatureDecisionResponse {
-  const { outcome, matches } = decisionResponseSchema.parse(parseLlmJson(content));
+  const schema = videoFrameCount
+    ? featureDecisionResponseSchema(z.string().min(1), videoFrameCount)
+    : decisionResponseSchema;
+  const { outcome, matches } = schema.parse(parseLlmJson(content));
   if (outcome === "matched" && matches.length === 0) {
     throw new Error("Feature outcome contradicts the returned matches");
   }
@@ -174,7 +179,12 @@ export function parseFeatureDecisionResponse(
     if (seen.has(candidateId))
       throw new Error(`Duplicate feature candidate reference: ${match.candidateId}`);
     seen.add(candidateId);
-    return { ...match, candidateId };
+    const { visualFrameIndex, ...identity } = match;
+    return {
+      ...identity,
+      candidateId,
+      ...(typeof visualFrameIndex === "number" || visualFrameIndex === null ? { visualFrameIndex } : {}),
+    };
   });
   // A negative outcome can include explanations for rejected candidates. Keep
   // those rows in the raw call diagnostics and emit no feature matches.

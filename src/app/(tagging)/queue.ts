@@ -1,4 +1,4 @@
-import { getQueueFeatureBudgetMs } from "@/lib/feature-decision/config";
+import { getQueueFeatureBudgetMs, getVideoRetrievalDeadline } from "@/lib/feature-decision/config";
 import { saveFeatureRetry } from "./tagging/review/feature-retry-worker";
 import { JinaUnavailableError } from "@/lib/brand/jina-circuit";
 import { FeatureBudgetExceededError, withFeatureBudget } from "@/lib/tagging/operation-budget";
@@ -16,7 +16,7 @@ import { getFeatureThresholds } from "@/lib/tagging/feature-threshold-settings";
 import { rethresholdFeatures } from "@/lib/tagging/rethreshold-features";
 import { classifyAssetBrandRecommendation } from "@/lib/brand/tagging-brand-classification";
 import { classifyAssetFeatures, getFeatureDecisionMode } from "@/lib/feature-decision/classify";
-import { hasFeatureRecognitionFailure } from "@/lib/feature-decision/completion";
+import { hasFeatureRecognitionFailure, isVideoFeatureCoverageIncomplete } from "@/lib/feature-decision/completion";
 import { refreshQueuedAsset } from "@/lib/tagging/refresh-asset";
 import { extractVideoOcrFrame } from "@/lib/tagging/video-frame";
 import { getAssetOcrSegments } from "@/lib/feature-decision/asset-ocr";
@@ -409,13 +409,25 @@ export async function processQueueItem({
       getThumbnailSource(thumbnailUrl!).then(prepareDetectionInput);
     const imageMode = extra?.featureImageMode ?? getAssetFeatureImageMode(teamSetting, assetObject);
     let sharedVideoPromise: ReturnType<typeof prepareVideoAssetEvidence> | undefined;
-    const getSharedVideo = () => sharedVideoPromise ??= prepareVideoAssetEvidence({
-      teamId, queueItemId: queueItem.id, assetObjectId: assetObject.id,
-      videoUrl: downloadUrl!, imageMode: true,
-      enabledTypes: featureClassifications.product ? ["product"] : [],
-      preparationTimeoutMs: Math.max(0, Math.min(60_000,
-        QUEUE_ITEM_TIMEOUT_MS - (Date.now() - taskStartedAt) - 30_000)),
-    });
+    let sharedVideoStage: string | undefined;
+    let observeSharedVideo: ((stage: string) => void) | undefined;
+    const getSharedVideo = (onProgress?: (stage: string) => void) => {
+      if (onProgress) {
+        observeSharedVideo = onProgress;
+        if (sharedVideoStage) onProgress(sharedVideoStage);
+      }
+      return sharedVideoPromise ??= prepareVideoAssetEvidence({
+        teamId, queueItemId: queueItem.id, assetObjectId: assetObject.id,
+        videoUrl: downloadUrl!, imageMode: true,
+        enabledTypes: featureClassifications.product ? ["product"] : [],
+        onProgress: (stage) => {
+          sharedVideoStage = stage;
+          observeSharedVideo?.(stage);
+        },
+        preparationTimeoutMs: Math.max(0, Math.min(60_000,
+          QUEUE_ITEM_TIMEOUT_MS - (Date.now() - taskStartedAt) - 30_000)),
+      });
+    };
     const loadTagImage = async () => {
       if (isVideo && downloadUrl) {
         try {
@@ -515,7 +527,10 @@ export async function processQueueItem({
             let featureStage = "preparation";
             const classificationInput = {
               allowTextFallback: true,
-              onProgress: (stage: string) => { featureStage = stage; },
+              onProgress: (stage: string) => {
+                featureStage = stage;
+                logger.info({ msg: "Feature stage started", stage, elapsedMs: Date.now() - featureStarted });
+              },
               onOcr: (ocr: FeatureDecisionDiagnostics["ocr"]) => {
                 if (completedOcr?.status !== "completed") completedOcr = ocr;
               },
@@ -537,13 +552,27 @@ export async function processQueueItem({
             const combined = withFeatureBudget(featureBudgetMs, async () => {
               let result: Awaited<ReturnType<typeof classifyAssetFeatures>> | null = null;
               let videoSignal: AbortSignal | undefined;
+              let usedVideoThumbnail = false;
+              let videoRetrievalTimedOut = false;
               if (isVideo && downloadUrl) {
                 videoSignal = AbortSignal.timeout(
                   Math.max(0, QUEUE_ITEM_TIMEOUT_MS - (Date.now() - taskStartedAt) - VIDEO_QUEUE_FINISH_BUFFER_MS),
                 );
+                const retrievalDeadlineAt = mode === "llm"
+                  ? getVideoRetrievalDeadline(featureStarted, featureBudgetMs, imageMode)
+                  : undefined;
                 result = await withFallback(
                   classifyVideoAssetFeatures({ ...classificationInput, videoUrl: downloadUrl, signal: videoSignal,
-                    ...(imageMode ? { prepareVideo: getSharedVideo } : {}) }),
+                    ...(retrievalDeadlineAt === undefined ? {} : {
+                      retrievalDeadlineAt,
+                      preparationTimeoutMs: Math.max(0, Math.min(60_000, retrievalDeadlineAt - Date.now())),
+                    }),
+                    ...(imageMode ? { prepareVideo: () => getSharedVideo(classificationInput.onProgress) } : {}) })
+                    .catch((error: unknown) => {
+                      videoRetrievalTimedOut = error instanceof FeatureBudgetExceededError ||
+                        (error instanceof Error && error.name === "TimeoutError");
+                      throw error;
+                    }),
                   "classifyVideoAssetFeatures",
                 );
                 throwIfQueueAborted();
@@ -553,6 +582,7 @@ export async function processQueueItem({
                   ? await withFallback(getPreparedThumbnail(), "prepareVideoThumbnail")
                   : await getSharedImage();
                 if (imageInput) {
+                  usedVideoThumbnail = isVideo && Boolean(downloadUrl);
                   let ocrImage: string | undefined;
                   if (isVideo && downloadUrl && mode === "llm" && !classificationInput.ocrSegments.length && process.env.OCR_MODEL?.trim()) {
                     try {
@@ -578,7 +608,11 @@ export async function processQueueItem({
               if (!result) {
                 featureDecision = {
                   mode,
-                  ocr: { status: "skipped", segments: [] },
+                  ...(videoRetrievalTimedOut ? {
+                    degradation: { reason: "budget_exceeded", budgetMs: featureBudgetMs },
+                    progress: { stage: featureStage, elapsedMs: Date.now() - featureStarted },
+                  } : {}),
+                  ocr: completedOcr ?? { status: "skipped", segments: [] },
                   decision: {
                     status: "failed",
                     error: isVideo
@@ -589,11 +623,24 @@ export async function processQueueItem({
                 return null;
               }
               featureDecision = result.diagnostics;
+              const video = featureDecision.video;
+              const partialFrames = video?.framesRetrieved !== undefined &&
+                video.framesRetrieved < video.frameTimestamps.length;
+              if (partialFrames || usedVideoThumbnail) {
+                featureDecision.progress = {
+                  stage: usedVideoThumbnail ? "thumbnail_fallback" : "partial_video_retrieval",
+                  elapsedMs: Date.now() - featureStarted,
+                };
+                logger.warn({ msg: "Video feature coverage incomplete",
+                  stage: featureDecision.progress.stage,
+                  framesRetrieved: video?.framesRetrieved, framesRequested: video?.frameTimestamps.length });
+              }
               if (featureDecision.timings || featureDecision.imageFallback) {
                 logger.info({ msg: "Feature decision stages completed", timings: featureDecision.timings,
                   decisionInputMode: featureDecision.decisionInputMode,
                   textFallbackUsed: featureDecision.imageFallback?.used ?? false,
-                  fallbackReason: featureDecision.imageFallback?.reason });
+                  fallbackReason: featureDecision.imageFallback?.reason,
+                  framesRetrieved: video?.framesRetrieved, framesRequested: video?.frameTimestamps.length });
               }
               if (result.diagnostics.retrieval?.errors.length && result.diagnostics.retrieval.errors.every(error => error.includes("JINA_UNAVAILABLE:"))) {
                 featureDecision.degradation = { reason: "jina_unavailable", budgetMs: featureBudgetMs };
@@ -615,7 +662,7 @@ export async function processQueueItem({
                   : { status: "skipped", segments: [] }),
                 decision: { status: "failed", error: error.message },
               };
-              logger.warn({ msg: "Feature budget exhausted; retaining ordinary tag prediction", featureBudgetMs });
+              logger.warn({ msg: "Feature budget exhausted; retaining ordinary tag prediction", featureBudgetMs, stage: featureStage });
               return null;
             });
             brandRecommendationPromise = combined.then(
@@ -722,7 +769,7 @@ export async function processQueueItem({
       personRecommendationPromise,
     ]);
     if (featureRetrySourceId) {
-      if (!featureDecision || featureDecision.degradation || (featureDecision.decision.status !== "completed" && featureDecision.mode !== "legacy") || hasFeatureRecognitionFailure(featureDecision)) {
+      if (!featureDecision || featureDecision.degradation || isVideoFeatureCoverageIncomplete(featureDecision) || (featureDecision.decision.status !== "completed" && featureDecision.mode !== "legacy") || hasFeatureRecognitionFailure(featureDecision)) {
         throw Object.assign(new Error("Feature retry incomplete"), { code: "FEATURE_RECOGNITION_FAILED" });
       }
       await saveFeatureRetry(teamId, featureRetrySourceId, queueItem.id, {
@@ -847,6 +894,7 @@ export async function processQueueItem({
     if (queueItem.taskType !== "test") {
       const needsManualReview =
         newExtra.evidencePoliciesPending === true ||
+        isVideoFeatureCoverageIncomplete(featureDecision) ||
         (newExtra.requiredGroupFallback?.unresolved?.length ?? 0) > 0 ||
         newExtra.candidateSelection?.matched === 0;
       const isDirect = teamSetting.taggingMode === "direct" && !needsManualReview;
@@ -875,11 +923,24 @@ export async function processQueueItem({
             `metadata:queue:${queueItem.id}:${createHash("sha256").update(JSON.stringify(effectiveMetadata)).digest("hex").slice(0,24)}`) : null;
         await prisma.$transaction(async tx => {
           await tx.metadataAuditItem.updateMany({ where: { teamId, assetObjectId: assetObject.id, status: "pending", queueItemId: { not: queueItem.id } }, data: { status: "rejected" } });
-          for (const prediction of effectiveMetadata) await tx.metadataAuditItem.upsert({
-            where: { queueItemId_fieldId: { queueItemId: queueItem.id, fieldId: prediction.fieldId } },
-            create: { teamId, assetObjectId: assetObject.id, queueItemId: queueItem.id, fieldId: prediction.fieldId, prediction: JSON.parse(JSON.stringify(prediction)), status: isDirect ? (metadataApplied?.applied.includes(prediction.fieldId) ? "approved" : "rejected") : "pending" },
-            update: { prediction: JSON.parse(JSON.stringify(prediction)), status: isDirect ? (metadataApplied?.applied.includes(prediction.fieldId) ? "approved" : "rejected") : "pending" },
-          });
+          for (const prediction of effectiveMetadata) {
+            const applied = metadataApplied?.applied.includes(prediction.fieldId);
+            const skipped = !applied && metadataApplied?.skipped.includes(prediction.fieldId);
+            const skipReason = metadataApplied?.skipReasons?.[prediction.fieldId];
+            const payload = {
+              prediction: skipped ? {
+                ...prediction,
+                reviewWriteSkipped: true,
+                ...(skipReason ? { reviewWriteSkipReason: skipReason } : {}),
+              } : prediction,
+              status: applied || skipped ? "approved" as const : "pending" as const,
+            };
+            await tx.metadataAuditItem.upsert({
+              where: { queueItemId_fieldId: { queueItemId: queueItem.id, fieldId: prediction.fieldId } },
+              create: { teamId, assetObjectId: assetObject.id, queueItemId: queueItem.id, fieldId: prediction.fieldId, ...payload },
+              update: payload,
+            });
+          }
         });
       }
       const createAuditResult = hasAiTags
@@ -1129,6 +1190,7 @@ export async function processQueueItem({
             tags: tagsEnabledForTask,
             fields: metadataEligibleForTask,
             features: hasFeatureClassifications && !featureDecision?.degradation && !hasFeatureRecognitionFailure(featureDecision)
+              && !isVideoFeatureCoverageIncomplete(featureDecision)
               && (featureDecision?.mode === "legacy" || featureDecision?.decision?.status === "completed"),
           },
           ...(teamSetting.isMetadataEnabled ? { metadataPredictions } : {}),

@@ -7,11 +7,13 @@ import { slugToId } from "@/lib/slug";
 import {
   applyMetadataPredictions,
   fetchMetadataContext,
+  fetchMetadataFieldDefinitions,
   fetchMetadataValues,
 } from "@/musedam/metadata";
 import { Prisma, type TaggingAuditStatus } from "@/prisma/client";
 import prisma from "@/prisma/prisma";
 import { getTaggingSettings } from "../settings/lib";
+import { getMetadataFieldStatus } from "./metadata-field-status";
 import { metadataReviewWhere, type MetadataReviewFilters } from "./metadata-review-query";
 
 export async function fetchMetadataReviews(page = 1, status: TaggingAuditStatus = "pending") {
@@ -116,16 +118,31 @@ export async function reviewMetadata(ids: number[], action: "approve" | "reject"
             },
           });
           if (currentSwitch?.value !== true) throw new Error("Metadata filling paused");
+          const prediction = current.prediction as unknown as MetadataPrediction;
           const result = await applyMetadataPredictions(
             team,
             slugToId("assetObject", row.assetObject.slug).toString(),
-            [current.prediction as unknown as MetadataPrediction],
+            [prediction],
             `metadata:review:${row.id}`,
           );
           const written = result.applied.includes(row.fieldId);
+          if (!written && !result.skipped.includes(row.fieldId)) {
+            throw new Error("Unexpected metadata write receipt");
+          }
+          const skipReason = result.skipReasons?.[row.fieldId];
           await tx.metadataAuditItem.update({
             where: { id: row.id },
-            data: { status: written ? "approved" : "rejected" },
+            // Like deleted tags, a field explicitly skipped by MuseDAM has been reviewed.
+            data: written
+              ? { status: "approved" }
+              : {
+                  status: "approved",
+                  prediction: {
+                    ...prediction,
+                    reviewWriteSkipped: true,
+                    ...(skipReason ? { reviewWriteSkipReason: skipReason } : {}),
+                  },
+                },
           });
           return written;
         },
@@ -206,14 +223,15 @@ export async function fetchMetadataReviewAssets(
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         })
       : [];
+    const fields = rows.length ? fetchMetadataFieldDefinitions(team).catch(() => undefined) : undefined;
     const assets = await Promise.all(
       pageIds.map(async (assetObjectId) => {
         const items = rows.filter((row) => row.assetObjectId === assetObjectId);
         const asset = items[0].assetObject;
-        const context = await fetchMetadataContext(
-          team,
-          slugToId("assetObject", asset.slug).toString(),
-        );
+        const [context, fieldDefinitions] = await Promise.all([
+          fetchMetadataContext(team, slugToId("assetObject", asset.slug).toString()),
+          fields,
+        ]);
         return {
           assetObject: asset,
           createdAt: items[0].queueItem.createdAt,
@@ -224,6 +242,7 @@ export async function fetchMetadataReviewAssets(
             return {
               id: row.id,
               status: row.status,
+              fieldStatus: getMetadataFieldStatus(fieldDefinitions, row.fieldId),
               prediction,
               available:
                 context.enabled &&

@@ -28,6 +28,9 @@ const state = vi.hoisted(() => ({
   client: undefined as PrismaClient | undefined,
 }));
 vi.mock("@/lib/metadata/predict", () => ({ predictMetadata: state.predict }));
+vi.mock("@/lib/tagging/refresh-asset", () => ({
+  refreshQueuedAsset: async (_teamId: number, asset: unknown) => asset,
+}));
 vi.mock("server-only", () => ({}));
 vi.mock("@/app/(auth)/withAuth", () => ({
   withAuth: async (fn: (args: unknown) => unknown) => fn({ team: state.team, user: { id: 1 } }),
@@ -46,6 +49,7 @@ vi.mock("@/musedam/lib", () => ({ requestMuseDAMAPI: state.auditRequest }));
 vi.mock("@/musedam/metadata", () => ({
   applyMetadataPredictions: state.apply,
   fetchMetadataContext: state.context,
+  fetchMetadataFieldDefinitions: async () => undefined,
 }));
 vi.mock("@/lib/feature-library-server", () => ({
   getServerFeatureLibraryFeatures: async () => ({
@@ -125,10 +129,10 @@ describe.skipIf(!testUrl)("metadata reviews with real PostgreSQL", () => {
     state.auditRequest.mockReset();
     state.auditRequest.mockResolvedValue(true);
     state.apply.mockResolvedValue({ applied: ["f"], skipped: [] });
-    state.context.mockResolvedValue({ enabled: true, fields: [{ fieldId: "f", fieldVersion: 2 }] });
+    state.context.mockResolvedValue({ enabled: true, fields: [{ fieldId: "f", fieldVersion: 2, options: [{ id: "a" }] }] });
     await state.client!.metadataAuditItem.update({
       where: { id: rowId },
-      data: { status: "pending" },
+      data: { status: "pending", prediction },
     });
     await saveTaggingSettings(state.team.id, {
       ...DEFAULT_TAGGING_SETTINGS,
@@ -171,12 +175,27 @@ describe.skipIf(!testUrl)("metadata reviews with real PostgreSQL", () => {
       (await state.client!.metadataAuditItem.findUniqueOrThrow({ where: { id: rowId } })).status,
     ).toBe("approved");
   });
-  it("preserves human values reported at approval time", async () => {
-    state.apply.mockResolvedValue({ applied: [], skipped: ["f"] });
+  it("keeps an explicitly skipped prediction in accepted history without writing twice", async () => {
+    state.apply.mockResolvedValueOnce({ applied: [], skipped: ["f"], skipReasons: { f: "OPTION_UNAVAILABLE" } });
     expect(await reviewMetadata([rowId], "approve")).toEqual({ applied: 0, skipped: 1 });
-    expect(
-      (await state.client!.metadataAuditItem.findUniqueOrThrow({ where: { id: rowId } })).status,
-    ).toBe("rejected");
+    const skipped = await state.client!.metadataAuditItem.findUniqueOrThrow({ where: { id: rowId } });
+    expect(skipped).toMatchObject({
+      status: "approved",
+      prediction: { ...prediction, reviewWriteSkipped: true, reviewWriteSkipReason: "OPTION_UNAVAILABLE" },
+    });
+    expect((await fetchMetadataReviews(1, "approved")).rows).toContainEqual(expect.objectContaining({
+      id: rowId,
+      prediction: { ...prediction, reviewWriteSkipped: true, reviewWriteSkipReason: "OPTION_UNAVAILABLE" },
+    }));
+    const approved = await fetchAssetsWithAuditItems(1, 10, "approved");
+    expect(approved).toMatchObject({
+      success: true,
+      data: { total: 1, assets: [{ metadataReviews: [{ id: rowId, status: "approved",
+        prediction: { reviewWriteSkipped: true, reviewWriteSkipReason: "OPTION_UNAVAILABLE" } }] }] },
+    });
+    expect((await fetchMetadataReviews(1, "pending")).rows).toEqual([]);
+    expect(await reviewMetadata([rowId], "approve")).toEqual({ applied: 0, skipped: 0 });
+    expect(state.apply).toHaveBeenCalledTimes(1);
   });
   it("keeps pending state on remote failure and reuses the same idempotency key", async () => {
     state.apply.mockRejectedValueOnce(new Error("network"));
@@ -251,7 +270,12 @@ describe.skipIf(!testUrl)("metadata reviews with real PostgreSQL", () => {
       await state.client!.taggingQueueItem.delete({ where: { id: queue.id } });
     }
   });
-  it("direct field-only mode applies once without generating tag reviews", async () => {
+  it.each([true, false])("direct field-only mode records applied=%s without tag reviews", async (applied) => {
+    state.apply.mockResolvedValue({
+      applied: applied ? ["f"] : [],
+      skipped: applied ? [] : ["f"],
+      skipReasons: applied ? {} : { f: "VALUE_EXISTS" },
+    });
     await saveTaggingSettings(state.team.id, {
       ...DEFAULT_TAGGING_SETTINGS,
       isMetadataEnabled: true,
@@ -278,6 +302,11 @@ describe.skipIf(!testUrl)("metadata reviews with real PostgreSQL", () => {
       });
       expect(result.status).toBe("completed");
       expect(result.metadataAuditItems[0].status).toBe("approved");
+      if (!applied) {
+        expect(result.metadataAuditItems[0].prediction).toMatchObject({
+          reviewWriteSkipped: true, reviewWriteSkipReason: "VALUE_EXISTS",
+        });
+      }
       expect(result.taggingAuditItems).toEqual([]);
       expect(state.apply).toHaveBeenCalledTimes(1);
     } finally {

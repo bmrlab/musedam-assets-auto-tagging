@@ -8,7 +8,7 @@ import type {
 } from "@/app/(tagging)/tagging/review/feature-review";
 import { TagOutlinedIcon, VimIcon } from "@/components/ui";
 import { useFeatureLibraryFeatures } from "@/hooks/use-feature-library";
-import { hasFeatureRecognitionFailure } from "@/lib/feature-decision/completion";
+import { isFeatureRecognitionIncomplete } from "@/lib/feature-decision/completion";
 import type { FeatureDecisionDiagnostics } from "@/lib/feature-decision/types";
 import {
   getFeatureConfidenceToneClass,
@@ -358,7 +358,7 @@ export function TaggingResultDisplay({ result, featureThumbnails }: TaggingResul
   );
   const t = useTranslations("TaggingResultDisplay");
   const featureLibraryFeatures = useFeatureLibraryFeatures();
-  const featureRecognitionIncomplete = hasFeatureRecognitionFailure(result.featureDecision)
+  const featureRecognitionIncomplete = isFeatureRecognitionIncomplete(result.featureDecision)
     || !!result.featureDecision?.degradation
     || result.featureDecision?.decision.status === "failed"
     || result.featureDecision?.decision.status === "skipped";

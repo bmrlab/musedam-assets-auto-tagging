@@ -75,3 +75,43 @@ it("opens recorded evidence only from the icon and allows dismissing with Escape
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(screen.queryByText("文件名含精华液")).toBeNull();
 });
+
+it("shows deleted or disabled field badges alongside saved AI suggestions", () => {
+  render(provider(
+    <MetadataReviewSuggestions
+      rows={[
+        { id: 1, status: "pending", prediction, available: false, fieldStatus: "disabled" },
+        { id: 2, status: "approved", prediction: { ...prediction, reviewWriteSkipped: true }, fieldStatus: "missing" },
+      ]}
+      onToggle={vi.fn()}
+    />,
+  ));
+  expect(screen.getByText("字段已停用")).toBeTruthy();
+  expect(screen.getByText("字段已删除或不可见")).toBeTruthy();
+  expect(screen.getByText("未应用")).toBeTruthy();
+  expect(screen.getAllByText(new RegExp(prediction.fieldName), { selector: "span" })).toHaveLength(2);
+});
+
+it.each([
+  ["OPTION_UNAVAILABLE", "建议中的选项已删除或失效。"],
+  [undefined, "历史数据，未记录原因"],
+] as const)("shows the recorded skip reason %s in the tooltip", async (reason, label) => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  render(provider(
+    <MetadataReviewSuggestions
+      rows={[{ id: 1, status: "approved", prediction: {
+        ...prediction, reviewWriteSkipped: true, reviewWriteSkipReason: reason,
+      } }]}
+      onToggle={vi.fn()}
+    />,
+  ));
+  const badge = screen.getByText("未应用");
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerMove(badge, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toBe(label);
+});

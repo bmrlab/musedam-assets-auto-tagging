@@ -1,10 +1,10 @@
 import { runImageDecisionWithTextFallback } from "./image-fallback";
-import { throwIfQueueAborted } from "@/lib/tagging/queue-execution";
-import { withFeatureBudget } from "@/lib/tagging/operation-budget";
+import { queueAbortSignal, throwIfQueueAborted } from "@/lib/tagging/queue-execution";
+import { FeatureBudgetExceededError, withFeatureBudget } from "@/lib/tagging/operation-budget";
 import { recallProductsByMetadata, type ProductMetadataEvidence } from "@/lib/product/metadata-candidates";
 import { selectProductRegionWinners } from "@/lib/product/product-match-policy";
 import { prepareLogoReferenceSheet } from "./logo-reference-sheet";
-import { getScoredFeaturePredictions } from "./match-policy";
+import { filterVideoIdentityMatches, getScoredFeaturePredictions } from "./match-policy";
 import { findProductNameMatches } from "@/lib/product/product-name-evidence";
 import { trackClassificationEmbeddings } from "@/lib/brand/embedding-tracking";
 import "server-only";
@@ -95,6 +95,7 @@ type FeatureClassificationInput = FeatureLlmContext & {
           sourceImage: string;
           sheetColumns: number;
           frameLoadFailures: number;
+          retrievalDeadlineAt?: number;
           signal: AbortSignal;
           decisionSignal?: AbortSignal;
           requestMode?: MediaProcessRequestMode;
@@ -124,6 +125,7 @@ async function retrieveFrameFeatures({
   requestMode?: MediaProcessRequestMode;
 }) {
   signal?.throwIfAborted();
+  const detectStartedAt = Date.now();
   const detectionOptions = {
     teamId,
     imageInput,
@@ -156,6 +158,7 @@ async function retrieveFrameFeatures({
   );
 
   signal?.throwIfAborted();
+  const matchStartedAt = Date.now();
 
   // Embedding-only mode retains the original crop policy: all product boxes,
   // and the existing per-task crop limit for logo/IP, with whole-image fallback.
@@ -319,10 +322,66 @@ async function retrieveFrameFeatures({
   );
 
   signal?.throwIfAborted();
-  return { output, regions, errors };
+  return {
+    output,
+    regions,
+    errors,
+    detectionMs: matchStartedAt - detectStartedAt,
+    matchingMs: Date.now() - matchStartedAt,
+  };
 }
 
-type FrameRetrieval = Awaited<ReturnType<typeof retrieveFrameFeatures>> & { timestamp: number };
+type FrameRetrieval = Awaited<ReturnType<typeof retrieveFrameFeatures>> & { timestamp: number; queueWaitMs: number };
+
+async function retrieveVideoFrame(
+  frame: FeatureFrame,
+  retrievalInput: Pick<Parameters<typeof retrieveFrameFeatures>[0], "teamId" | "enabledTypes" | "mode">,
+  video: NonNullable<FeatureClassificationInput["video"]>,
+): Promise<FrameRetrieval | null> {
+  const signal = queueAbortSignal(video.signal);
+  const deadline = video.retrievalDeadlineAt;
+  const queuedAt = Date.now();
+  const retrieve = async (): Promise<FrameRetrieval> => ({
+    timestamp: frame.timestamp,
+    queueWaitMs: Date.now() - queuedAt,
+    ...(await retrieveFrameFeatures({
+      ...retrievalInput,
+      imageInput: frame.imageInput,
+      signal: queueAbortSignal(signal),
+      requestMode: video.requestMode,
+    })),
+  });
+  if (deadline === undefined) return videoRetrievalSlot(retrieve);
+
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) return null;
+  let waiting = true;
+  let stopWaiting: () => void = () => {};
+  const waitExpired = new Promise<null>((resolve, reject) => {
+    const onAbort = () => reject(signal?.reason);
+    const timer = setTimeout(() => resolve(null), remainingMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    stopWaiting = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+  });
+  const scheduled = videoRetrievalSlot(async () => {
+    if (!waiting) return null;
+    stopWaiting();
+    return withFeatureBudget(deadline - Date.now(), retrieve);
+  });
+  try {
+    return await Promise.race([scheduled, waitExpired]);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof FeatureBudgetExceededError) return null;
+    throw error;
+  } finally {
+    waiting = false;
+    stopWaiting();
+  }
+}
 
 function mergeVideoRetrieval(
   frames: FrameRetrieval[],
@@ -453,6 +512,11 @@ function mergeVideoRetrieval(
         0,
       ),
     },
+    videoFrameTimings: {
+      maxQueueWaitMs: Math.max(...frames.map(frame => frame.queueWaitMs)),
+      maxDetectionMs: Math.max(...frames.map(frame => frame.detectionMs)),
+      maxMatchingMs: Math.max(...frames.map(frame => frame.matchingMs)),
+    },
     errors: frames.flatMap(({ errors, timestamp }) =>
       errors.map((error) => `Frame at ${timestamp.toFixed(2)}s: ${error}`),
     ),
@@ -502,7 +566,7 @@ export async function classifyAssetFeatures(
   void ocrPromise?.catch(() => {});
   input.onProgress?.("retrieval");
   const retrievalStarted = Date.now();
-  const { output, regions, errors, sampleTimes } = await trackClassificationEmbeddings(
+  const { output, regions, errors, sampleTimes, framesRetrieved, videoFrameTimings } = await trackClassificationEmbeddings(
     {
       teamId,
       assetObjectId: input.assetObjectId,
@@ -511,22 +575,14 @@ export async function classifyAssetFeatures(
     },
     async () => {
       const frameResults = video
-        ? await Promise.all(
-            video.frames.map((frame) =>
-              videoRetrievalSlot(async () => ({
-                timestamp: frame.timestamp,
-                ...(await retrieveFrameFeatures({
-                  ...retrievalInput,
-                  imageInput: frame.imageInput,
-                  signal: video.signal,
-                  requestMode: video.requestMode,
-                })),
-              })),
-            ),
-          )
+        ? (await Promise.all(video.frames.map((frame) => retrieveVideoFrame(frame, retrievalInput, video))))
+            .filter((frame): frame is FrameRetrieval => frame !== null)
         : null;
+      if (frameResults?.length === 0) {
+        throw new FeatureBudgetExceededError(Date.now() - retrievalStarted);
+      }
       return frameResults
-        ? mergeVideoRetrieval(frameResults, thresholds)
+        ? { ...mergeVideoRetrieval(frameResults, thresholds), framesRetrieved: frameResults.length }
         : {
             ...(await retrieveFrameFeatures({
               ...retrievalInput,
@@ -534,6 +590,8 @@ export async function classifyAssetFeatures(
               boxes: input.boxes,
             })),
             sampleTimes: undefined,
+            framesRetrieved: undefined,
+            videoFrameTimings: undefined,
           };
     },
   ).finally(async () => { await ocrPromise; });
@@ -645,6 +703,16 @@ export async function classifyAssetFeatures(
     }
     if (video) {
       retrieval.candidatesRetrieved = productCandidates.length + brandCandidates.length + ipCandidates.length;
+      brandCandidates.sort((a, b) => Number(ocrMatchIds.has(b.assetLogoId) || folderMatchIds.has(b.assetLogoId)) -
+        Number(ocrMatchIds.has(a.assetLogoId) || folderMatchIds.has(a.assetLogoId)));
+      const prioritizedProducts = new Set([...metadataEvidence]
+        .filter(([, matches]) => matches.some(match => match.terms.some(term =>
+          /[\p{Script=Han}]{3,}|[a-z]+[0-9]/iu.test(term),
+        )))
+        .slice(0, 3)
+        .map(([id]) => id));
+      productCandidates.sort((a, b) => Number(prioritizedProducts.has(b.assetProductId)) -
+        Number(prioritizedProducts.has(a.assetProductId)));
       [brandCandidates, productCandidates, ipCandidates] = shortlistVideoCandidates(
         brandCandidates, productCandidates, ipCandidates,
       );
@@ -891,7 +959,7 @@ export async function classifyAssetFeatures(
       ...decision,
       mode,
       decisionInputMode: decision.decisionInputMode ?? (imageMode ? "image" : "text"),
-      timings: { ...decision.timings, retrievalMs, candidatePreparationMs },
+      timings: { ...decision.timings, retrievalMs, candidatePreparationMs, videoFrameTimings },
       retrieval,
       folderMatchedLogoIds: [...folderMatchIds],
       ocrMatchedLogoIds: [...ocrMatchIds],
@@ -900,6 +968,15 @@ export async function classifyAssetFeatures(
       if (batch.status !== "completed") retrieval.unassessedCandidates.push(...batch.candidateIds.map(candidateId => ({
         candidateId, reason: batch.error ?? "Decision batch failed",
       })));
+    }
+    const rawDecision = output.diagnostics.decision.result;
+    if (video && rawDecision) {
+      output.diagnostics.decision.result = filterVideoIdentityMatches(rawDecision, candidates, {
+        frameTimestamps: video.frames.map(frame => frame.timestamp),
+        imageMode: output.diagnostics.decisionInputMode === "image",
+        ocr: ocr.segments,
+        fileName: input.fileName,
+      });
     }
     // Final model predictions are accepted solely by the team's score threshold.
     const predictions = new Map(getScoredFeaturePredictions(output.diagnostics)
@@ -1054,14 +1131,16 @@ export async function classifyAssetFeatures(
   }
   if (output.product && output.diagnostics.decision.result) {
     const kept = new Set(output.product.topMatches.map(match => `product:${match.assetProductId}`));
-    output.diagnostics.decision.result.matches = output.diagnostics.decision.result.matches.filter(match =>
+    const matches = output.diagnostics.decision.result.matches.filter(match =>
       !match.candidateId.startsWith("product:") || kept.has(match.candidateId));
+    output.diagnostics.decision.result = { outcome: matches.length ? "matched" : "no_match", matches };
   }
   output.confidenceThresholds = thresholds;
   if (video) {
     output.diagnostics.video = {
       frameTimestamps: video.frames.map((frame) => frame.timestamp),
       frameLoadFailures: video.frameLoadFailures,
+      ...(framesRetrieved !== undefined ? { framesRetrieved } : {}),
     };
   }
   if (output.brand) output.brand.diagnostics = output.diagnostics;

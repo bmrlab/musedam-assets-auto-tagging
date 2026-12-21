@@ -50,6 +50,8 @@ export type FeatureDecisionMatch = {
   confidence: number;
   reason: string;
   evidence: FeatureEvidence[];
+  /** One-based index of the source contact-sheet tile cited by a video image decision. */
+  visualFrameIndex?: number | null;
   conflicts: string[];
   specificityLimit: string | null;
 };
@@ -154,7 +156,14 @@ export type FeatureOcrDiagnostics = {
 };
 
 export type FeatureDecisionDiagnostics = {
-  timings?: { retrievalMs?: number; candidatePreparationMs?: number; referencePreparationMs?: number; imageAttemptMs?: number; textAttemptMs?: number };
+  timings?: {
+    retrievalMs?: number;
+    candidatePreparationMs?: number;
+    referencePreparationMs?: number;
+    imageAttemptMs?: number;
+    textAttemptMs?: number;
+    videoFrameTimings?: { maxQueueWaitMs: number; maxDetectionMs: number; maxMatchingMs: number };
+  };
   progress?: { stage: string; elapsedMs: number };
   imageFallback?: {
     used: boolean;
@@ -169,7 +178,7 @@ export type FeatureDecisionDiagnostics = {
   decisionInputMode?: FeatureDecisionInputMode;
   reconciliation?: { suppressedIdentityTagIds: number[] };
   mode?: "llm" | "legacy";
-  video?: { frameTimestamps: number[]; frameLoadFailures: number; sampling?: import("./hybrid-video-frames").SamplingDiagnostics };
+  video?: { frameTimestamps: number[]; frameLoadFailures: number; framesRetrieved?: number; sampling?: import("./hybrid-video-frames").SamplingDiagnostics };
   retrieval?: {
     regionsDetected: number;
     regionsSelected: number;

@@ -12,7 +12,7 @@ import { BatchImageModeBadge } from "./components/BatchImageModeBadge";
 import { ReviewQueueTimes } from "./ReviewTimeControls";
 import { readAppliedBy, REVIEW_ITEMS_CHANGED } from "./tag-review";
 
-import { hasFeatureRecognitionFailure } from "@/lib/feature-decision/completion";
+import { isFeatureRecognitionIncomplete } from "@/lib/feature-decision/completion";
 
 import { MatchedKeywordsBadge } from "../components/MatchedKeywordsBadge";
 
@@ -395,6 +395,7 @@ export function ReviewItem({
   onRemoveManualFeature: (key: string) => void;
 }) {
   const t = useTranslations("Tagging.Review");
+  const tm = useTranslations("Tagging.Metadata");
   const tResult = useTranslations("TaggingResultDisplay");
   const featureLibraryFeatures = useFeatureLibraryFeatures();
   const hasEnabledFeatures = contentScope !== "tags" && (
@@ -682,8 +683,13 @@ export function ReviewItem({
       }
 
       try {
-        await applyMetadataReviewSelection(metadataReviews, excludedMetadataIds, reviewMetadata);
-        if (!allAuditItems.length) { onSuccess?.(); return; }
+        const metadata = await applyMetadataReviewSelection(metadataReviews, excludedMetadataIds, reviewMetadata);
+        if (metadata.skipped) toast.warning(tm("manualKept"));
+        if (!allAuditItems.length) {
+          if (metadata.applied) toast.success(tm("appliedCount", { count: metadata.applied }));
+          onSuccess?.();
+          return;
+        }
         const result = await approveAuditItemsAction({
           assetSlug: assetObject.slug,
           auditItems: allAuditItems,
@@ -738,6 +744,7 @@ export function ReviewItem({
       manualTags,
       metadataReviews,
       excludedMetadataIds,
+      tm,
       onSuccess,
       rejectedItems,
       t,
@@ -1246,7 +1253,7 @@ export function ReviewItem({
               // Sort features by confidence (high to low)
               featureRows.sort((a, b) => b.confidence - a.confidence);
 
-              const retryAvailable = hasFeatureRecognitionFailure((queueItem.result as TaggingQueueItemResult | null)?.featureDecision)
+              const retryAvailable = isFeatureRecognitionIncomplete((queueItem.result as TaggingQueueItemResult | null)?.featureDecision)
                 && index === 0 && (queueItem.status === "completed" || (queueItem.extra as { featureRetryInPlace?: boolean })?.featureRetryInPlace === true) && !sourceDeleted && !isScopedFeatureReviewComplete(queueItem);
               const featurePanel = (
                 <div
@@ -1305,7 +1312,7 @@ export function ReviewItem({
                     </div>
                   ) : null}
                   <div className="space-y-2">
-                    {hasFeatureRecognitionFailure((queueItem.result as TaggingQueueItemResult | null)?.featureDecision) ? (
+                    {isFeatureRecognitionIncomplete((queueItem.result as TaggingQueueItemResult | null)?.featureDecision) ? (
                       retryAvailable ? (
                         <FeatureRetryContent />
                       ) : <div role="status" className="rounded-md border border-warning-3 bg-warning-1 p-3 text-sm text-warning-7">
@@ -1349,7 +1356,7 @@ export function ReviewItem({
                           />
                         ))}
                       </div>
-                    ) : hasFeatureRecognitionFailure((queueItem.result as TaggingQueueItemResult | null)?.featureDecision) ? null : (
+                    ) : isFeatureRecognitionIncomplete((queueItem.result as TaggingQueueItemResult | null)?.featureDecision) ? null : (
                       <div className="text-sm text-basic-5">
                         {tResult(
                           hasFeatureBelowConfidenceThreshold

@@ -97,20 +97,15 @@ export function MetadataReviewPanel({
     if (disabled || !ids.length) return;
     setBusy(true);
     try {
-      let applied = 0,
-        skipped = 0;
-      const review = async (batch: number[], decision: "approve" | "reject") => {
-        const result = await reviewMetadata(batch, decision);
-        applied += result.applied;
-        if (decision === "approve") skipped += result.skipped;
-      };
       if (action === "approve") {
-        await applyMetadataReviewSelection(ids.map(id => ({ id, status: "pending" })), excludedIds, review);
+        const { applied, skipped } = await applyMetadataReviewSelection(
+          ids.map(id => ({ id, status: "pending" })), excludedIds, reviewMetadata,
+        );
+        if (skipped) toast.warning(t("manualKept"));
+        if (applied) toast.success(t("appliedCount", { count: applied }));
       } else {
-        for (let i = 0; i < ids.length; i += 100) await review(ids.slice(i, i + 100), action);
+        for (let i = 0; i < ids.length; i += 100) await reviewMetadata(ids.slice(i, i + 100), action);
       }
-      if (action === "approve" && skipped) toast.message(t("manualKept"));
-      if (applied) toast.success(t("appliedCount", { count: applied }));
     } catch {
       toast.error(t("reviewFailed"));
     } finally {
@@ -175,7 +170,7 @@ export function MetadataReviewPanel({
               <Button
                 size="sm"
                 disabled={
-                  disabled || !selectedRows.length || selectedRows.some((r) => !r.available && !excludedIds.includes(r.id))
+                  disabled || !selectedRows.length
                 }
                 onClick={() =>
                   act(
@@ -352,7 +347,7 @@ export function MetadataReviewPanel({
                       <Button
                         size="sm"
                         className="rounded-md"
-                        disabled={disabled || pending.some((row) => !row.available && !excludedIds.includes(row.id))}
+                        disabled={disabled}
                         onClick={() =>
                           act(
                             pending.map((row) => row.id),
