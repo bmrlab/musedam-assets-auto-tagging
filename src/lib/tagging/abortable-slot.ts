@@ -2,8 +2,8 @@ import type { LimitFunction } from "p-limit";
 import { queueAbortSignal } from "./queue-execution";
 
 /** Cancel a waiter immediately; running work retains its permit until it really settles. */
-export function runInAbortableSlot<T>(limit: LimitFunction, run: () => Promise<T>): Promise<T> {
-  const signal = queueAbortSignal();
+export function runInAbortableSlot<T>(limit: LimitFunction, run: () => Promise<T>, abortSignal?: AbortSignal): Promise<T> {
+  const signal = queueAbortSignal(abortSignal);
   if (!signal) return limit(run);
   return new Promise<T>((resolve, reject) => {
     let started = false;

@@ -58,6 +58,15 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+it("uses text without downloading references when the video sheet is unavailable", async () => {
+  decision.mockResolvedValue(success(false));
+  const prepare = vi.fn();
+  const result = await runImageDecisionWithTextFallback({ ...input, sourceImage: "" }, prepare);
+  expect(result.diagnostics.imageFallback).toMatchObject({ used: true, reason: "Source image unavailable" });
+  expect(result.diagnostics.decisionInputMode).toBe("text");
+  expect(prepare).not.toHaveBeenCalled();
+  expect(decision).toHaveBeenCalledOnce();
+});
 it("starts text before reference preparation finishes and uses it after image failure", async () => {
   const prepare = vi.fn(async () => {
     expect(decision).toHaveBeenCalledWith(

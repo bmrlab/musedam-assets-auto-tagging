@@ -113,7 +113,6 @@ export async function retryFeatures(sourceId: number) {
             featurePerson: false,
             interruptedAttempts: 0,
             rerunRequested: false,
-            creditCost: 0,
           } as Prisma.InputJsonObject,
         },
       });

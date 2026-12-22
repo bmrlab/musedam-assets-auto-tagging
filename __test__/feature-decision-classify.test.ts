@@ -57,6 +57,7 @@ const imageInput = {
   byteLength: 1,
   buffer: Buffer.from([0]),
   dataUrl: "whole-source",
+  sourceImage: { url: "https://example.test/source.jpg", width: 1000, height: 1000 },
 };
 const box = (index: number) => ({
   xMin: index * 100,
@@ -779,11 +780,9 @@ it("falls back from missing image references using the same retrieval, OCR and c
 });
 
 it("keeps a completed frame when a different video frame exhausts the retrieval deadline", async () => {
-  mocks.detectLogo.mockResolvedValueOnce({ detections: [box(0)] })
-    .mockImplementationOnce(({ signal }) => new Promise((_, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    }));
-  mocks.logo.mockResolvedValue({ topMatches: [logo("first")], bestMatch: logo("first"), noConfidentMatch: false });
+  mocks.detectLogo.mockResolvedValue({ detections: [box(0)] });
+  mocks.logo.mockResolvedValueOnce({ topMatches: [logo("first")], bestMatch: logo("first"), noConfidentMatch: false })
+    .mockImplementationOnce(async () => queueSleep(60_000));
   mocks.ocr.mockResolvedValue({ status: "completed", segments: ["first"] });
   mocks.logos.mockResolvedValue([{ id: "first", name: "first", notes: "", images: [] }]);
   mocks.decision.mockResolvedValue({ ocr: { status: "completed", segments: ["first"] },
@@ -802,5 +801,63 @@ it("keeps a completed frame when a different video frame exhausts the retrieval 
     },
   });
   expect(result.diagnostics.video).toMatchObject({ framesRetrieved: 1, frameTimestamps: [0, 8] });
+  expect(result.brand?.matches?.map(({ assetLogoId }) => assetLogoId)).toEqual(["first"]);
+});
+
+it("uses a full frame for recall after a slow detector while still requiring decision evidence", async () => {
+  vi.useFakeTimers();
+  try {
+    mocks.detectLogo.mockImplementation(async () => queueSleep(250_000));
+    mocks.ocr.mockResolvedValue({ status: "completed", segments: ["first"] });
+    mocks.logos.mockResolvedValueOnce([{ id: "first", name: "first", notes: "" }]);
+    mocks.decision.mockResolvedValue({
+      decision: { status: "completed", result: { outcome: "matched", matches: [
+        { ...decisionMatch("first"), evidence: ["ocr"] },
+        decisionMatch("lower"),
+      ] } },
+    });
+    const frame = { imageInput, timestamp: 8 };
+    const task = classifyAssetFeatures({
+      teamId: 1, enabledTypes: ["logo"], imageMode: false,
+      video: {
+        frames: [{ imageInput, timestamp: 0 }, frame], retrievalFrames: [frame],
+        sourceImage: "", sheetColumns: 0, frameLoadFailures: 0,
+        signal: new AbortController().signal, retrievalDeadlineAt: Date.now() + 260_000,
+      },
+    });
+    await vi.advanceTimersByTimeAsync(45_001);
+    const result = await task;
+    expect(result.diagnostics.video).toMatchObject({
+      frameTimestamps: [0, 8], retrievalFrameTimestamps: [8], framesRetrieved: 1,
+      detectorFallbacks: [{ timestamp: 8, type: "logo", reason: "timeout" }],
+      candidatesSentToDecision: expect.arrayContaining(["logo:first", "logo:lower"]),
+      rejectedByVideoEvidence: ["logo:lower"],
+    });
+    expect(result.brand?.matches?.map(({ assetLogoId }) => assetLogoId)).toEqual(["first"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(["local_frame", "detector_error"] as const)("recalls from the whole video frame after %s", async reason => {
+  mocks.detectLogo.mockRejectedValue(new Error("Detector unavailable"));
+  mocks.ocr.mockResolvedValue({ status: "completed", segments: ["first"] });
+  mocks.logos.mockResolvedValue([{ id: "first", name: "first", notes: "", images: [] }]);
+  mocks.decision.mockResolvedValue({
+    decision: { status: "completed", result: { outcome: "matched", matches: [
+      { ...decisionMatch("first"), evidence: ["ocr"] },
+    ] } },
+  });
+  const result = await classifyAssetFeatures({
+    teamId: 1, enabledTypes: ["logo"], imageMode: false,
+    video: {
+      frames: [{ imageInput: { ...imageInput, sourceImage: reason === "local_frame" ? undefined : imageInput.sourceImage }, timestamp: 8 }],
+      sourceImage: "", sheetColumns: 0, frameLoadFailures: 0,
+      signal: new AbortController().signal, retrievalDeadlineAt: Date.now() + 10_000,
+    },
+  });
+  expect(mocks.detectLogo).toHaveBeenCalledTimes(reason === "local_frame" ? 0 : 1);
+  expect(result.diagnostics.video?.detectorFallbacks).toEqual([{ timestamp: 8, type: "logo", reason }]);
+  expect(result.diagnostics.retrieval?.errors).toEqual([]);
   expect(result.brand?.matches?.map(({ assetLogoId }) => assetLogoId)).toEqual(["first"]);
 });

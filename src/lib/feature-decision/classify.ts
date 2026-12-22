@@ -1,4 +1,5 @@
 import { runImageDecisionWithTextFallback } from "./image-fallback";
+import { runInAbortableSlot } from "@/lib/tagging/abortable-slot";
 import { queueAbortSignal, throwIfQueueAborted } from "@/lib/tagging/queue-execution";
 import { FeatureBudgetExceededError, withFeatureBudget } from "@/lib/tagging/operation-budget";
 import { recallProductsByMetadata, type ProductMetadataEvidence } from "@/lib/product/metadata-candidates";
@@ -51,6 +52,7 @@ import { allowsLogoFolderMatch, logoFolderAlias } from "./path-candidates";
 import type {
   FeatureDecisionCandidate,
   FeatureDecisionDiagnostics,
+  VideoDetectorFallback,
   FeatureLlmContext,
 } from "./types";
 
@@ -96,6 +98,7 @@ type FeatureClassificationInput = FeatureLlmContext & {
           sheetColumns: number;
           frameLoadFailures: number;
           retrievalDeadlineAt?: number;
+          retrievalFrames?: FeatureFrame[];
           signal: AbortSignal;
           decisionSignal?: AbortSignal;
           requestMode?: MediaProcessRequestMode;
@@ -105,6 +108,7 @@ type FeatureClassificationInput = FeatureLlmContext & {
 
 const MAX_VIDEO_CANDIDATES = 15;
 const videoRetrievalSlot = pLimit(2);
+const QUEUE_VIDEO_DETECTION_BUDGET_MS = 45_000;
 
 /** Detection and crops supply candidates. One decision owns final identities for the asset. */
 async function retrieveFrameFeatures({
@@ -115,6 +119,8 @@ async function retrieveFrameFeatures({
   mode,
   signal,
   requestMode,
+  videoFrame,
+  detectionBudgetMs,
 }: {
   teamId: number;
   imageInput: ClassificationRemoteImageInput;
@@ -123,6 +129,8 @@ async function retrieveFrameFeatures({
   mode: "llm" | "legacy";
   signal?: AbortSignal;
   requestMode?: MediaProcessRequestMode;
+  videoFrame?: boolean;
+  detectionBudgetMs?: number;
 }) {
   signal?.throwIfAborted();
   const detectStartedAt = Date.now();
@@ -133,6 +141,7 @@ async function retrieveFrameFeatures({
     ...(requestMode ? { requestMode } : {}),
   };
   const errors: string[] = [];
+  const detectorFallbacks: VideoDetectorFallback[] = [];
   const boxesByType: Partial<Record<DecisionFeatureType, ClassificationDetectionBox[]>> = {};
   await Promise.all(
     enabledTypes.map(async (type) => {
@@ -141,17 +150,34 @@ async function retrieveFrameFeatures({
           boxesByType[type] = boxes[type];
           return;
         }
-        const result =
-          type === "logo"
-            ? await detectBrandLogoBoxes({
-                ...detectionOptions,
-                detectionLabelText: await fetchLogoDetectionLabelText(teamId),
-              })
-            : type === "product"
-              ? await detectProductFigureBoxes(detectionOptions)
-              : await detectIpFigureBoxes(detectionOptions);
+        if (videoFrame && !imageInput.sourceImage) {
+          boxesByType[type] = [];
+          detectorFallbacks.push({ type, reason: "local_frame" });
+          return;
+        }
+        const detect = async () => {
+          const options = { ...detectionOptions, signal: queueAbortSignal(signal) };
+          if (type === "logo") {
+            return detectBrandLogoBoxes({
+              ...options,
+              detectionLabelText: await fetchLogoDetectionLabelText(teamId),
+            });
+          }
+          return type === "product" ? detectProductFigureBoxes(options) : detectIpFigureBoxes(options);
+        };
+        const result = detectionBudgetMs !== undefined
+          ? await withFeatureBudget(detectionBudgetMs, detect)
+          : await detect();
         boxesByType[type] = result.detections;
       } catch (error) {
+        signal?.throwIfAborted();
+        if (detectionBudgetMs !== undefined) {
+          // Reuse the same whole-frame retrieval as a detector with no boxes.
+          // The candidate still needs evidence from the final decision.
+          boxesByType[type] = [];
+          detectorFallbacks.push({ type, reason: error instanceof FeatureBudgetExceededError ? "timeout" : "detector_error" });
+          return;
+        }
         errors.push(`${type} detection: ${error instanceof Error ? error.message : String(error)}`);
       }
     }),
@@ -326,6 +352,7 @@ async function retrieveFrameFeatures({
     output,
     regions,
     errors,
+    detectorFallbacks,
     detectionMs: matchStartedAt - detectStartedAt,
     matchingMs: Date.now() - matchStartedAt,
   };
@@ -349,37 +376,20 @@ async function retrieveVideoFrame(
       imageInput: frame.imageInput,
       signal: queueAbortSignal(signal),
       requestMode: video.requestMode,
+      videoFrame: true,
+      // A frame that waited for a slot must leave time for vector retrieval too.
+      detectionBudgetMs: deadline === undefined ? undefined :
+        Math.min(QUEUE_VIDEO_DETECTION_BUDGET_MS, Math.floor((deadline - Date.now()) / 2)),
     })),
   });
-  if (deadline === undefined) return videoRetrievalSlot(retrieve);
-
-  const remainingMs = deadline - Date.now();
-  if (remainingMs <= 0) return null;
-  let waiting = true;
-  let stopWaiting: () => void = () => {};
-  const waitExpired = new Promise<null>((resolve, reject) => {
-    const onAbort = () => reject(signal?.reason);
-    const timer = setTimeout(() => resolve(null), remainingMs);
-    signal?.addEventListener("abort", onAbort, { once: true });
-    stopWaiting = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-    };
-  });
-  const scheduled = videoRetrievalSlot(async () => {
-    if (!waiting) return null;
-    stopWaiting();
-    return withFeatureBudget(deadline - Date.now(), retrieve);
-  });
+  const schedule = () => runInAbortableSlot(videoRetrievalSlot, retrieve, signal);
+  if (deadline === undefined) return schedule();
   try {
-    return await Promise.race([scheduled, waitExpired]);
+    return await withFeatureBudget(deadline - Date.now(), schedule);
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof FeatureBudgetExceededError) return null;
     throw error;
-  } finally {
-    waiting = false;
-    stopWaiting();
   }
 }
 
@@ -520,6 +530,9 @@ function mergeVideoRetrieval(
     errors: frames.flatMap(({ errors, timestamp }) =>
       errors.map((error) => `Frame at ${timestamp.toFixed(2)}s: ${error}`),
     ),
+    videoDetectorFallbacks: frames.flatMap(({ timestamp, detectorFallbacks }) =>
+      detectorFallbacks.map(fallback => ({ timestamp, ...fallback })),
+    ),
   };
 }
 
@@ -566,16 +579,17 @@ export async function classifyAssetFeatures(
   void ocrPromise?.catch(() => {});
   input.onProgress?.("retrieval");
   const retrievalStarted = Date.now();
-  const { output, regions, errors, sampleTimes, framesRetrieved, videoFrameTimings } = await trackClassificationEmbeddings(
+  const retrievalFrames = video?.retrievalFrames ?? video?.frames;
+  const { output, regions, errors, sampleTimes, framesRetrieved, videoFrameTimings, videoDetectorFallbacks } = await trackClassificationEmbeddings(
     {
       teamId,
       assetObjectId: input.assetObjectId,
       queueItemId: input.queueItemId,
-      frameCount: video?.frames.length ?? 1,
+      frameCount: retrievalFrames?.length ?? 1,
     },
     async () => {
-      const frameResults = video
-        ? (await Promise.all(video.frames.map((frame) => retrieveVideoFrame(frame, retrievalInput, video))))
+      const frameResults = video && retrievalFrames
+        ? (await Promise.all(retrievalFrames.map((frame) => retrieveVideoFrame(frame, retrievalInput, video))))
             .filter((frame): frame is FrameRetrieval => frame !== null)
         : null;
       if (frameResults?.length === 0) {
@@ -592,6 +606,7 @@ export async function classifyAssetFeatures(
             sampleTimes: undefined,
             framesRetrieved: undefined,
             videoFrameTimings: undefined,
+            videoDetectorFallbacks: undefined,
           };
     },
   ).finally(async () => { await ocrPromise; });
@@ -650,6 +665,10 @@ export async function classifyAssetFeatures(
     unassessedCandidates: [] as Array<{ candidateId: string; reason: string }>,
     errors,
   };
+  let videoDecisionDetails: Pick<
+    NonNullable<FeatureDecisionDiagnostics["video"]>,
+    "candidatesSentToDecision" | "rejectedByVideoEvidence"
+  > | undefined;
   if (mode === "legacy") {
     output.diagnostics = {
       mode,
@@ -970,13 +989,21 @@ export async function classifyAssetFeatures(
       })));
     }
     const rawDecision = output.diagnostics.decision.result;
-    if (video && rawDecision) {
-      output.diagnostics.decision.result = filterVideoIdentityMatches(rawDecision, candidates, {
-        frameTimestamps: video.frames.map(frame => frame.timestamp),
-        imageMode: output.diagnostics.decisionInputMode === "image",
-        ocr: ocr.segments,
-        fileName: input.fileName,
-      });
+    if (video) {
+      videoDecisionDetails = { candidatesSentToDecision: candidates.map(candidate => candidate.candidateId) };
+      if (rawDecision) {
+        const filtered = filterVideoIdentityMatches(rawDecision, candidates, {
+          frameTimestamps: video.frames.map(frame => frame.timestamp),
+          imageMode: output.diagnostics.decisionInputMode === "image",
+          ocr: ocr.segments,
+          fileName: input.fileName,
+        });
+        output.diagnostics.decision.result = filtered;
+        const keptIds = new Set(filtered.matches.map(match => match.candidateId));
+        videoDecisionDetails.rejectedByVideoEvidence = [
+          ...new Set(rawDecision.matches.map(match => match.candidateId).filter(id => !keptIds.has(id))),
+        ];
+      }
     }
     // Final model predictions are accepted solely by the team's score threshold.
     const predictions = new Map(getScoredFeaturePredictions(output.diagnostics)
@@ -1140,7 +1167,10 @@ export async function classifyAssetFeatures(
     output.diagnostics.video = {
       frameTimestamps: video.frames.map((frame) => frame.timestamp),
       frameLoadFailures: video.frameLoadFailures,
+      ...(video.retrievalFrames && { retrievalFrameTimestamps: video.retrievalFrames.map(frame => frame.timestamp) }),
       ...(framesRetrieved !== undefined ? { framesRetrieved } : {}),
+      ...(videoDetectorFallbacks?.length && { detectorFallbacks: videoDetectorFallbacks }),
+      ...videoDecisionDetails,
     };
   }
   if (output.brand) output.brand.diagnostics = output.diagnostics;

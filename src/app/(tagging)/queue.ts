@@ -431,7 +431,9 @@ export async function processQueueItem({
     const loadTagImage = async () => {
       if (isVideo && downloadUrl) {
         try {
-          return (await getSharedVideo()).video.sourceImage;
+          const { sourceImage } = (await getSharedVideo()).video;
+          if (sourceImage) return sourceImage;
+          logger.warn({ msg: "Tag image video contact sheet unavailable, falling back to thumbnail" });
         } catch (error) {
           throwIfQueueAborted();
           logger.warn({ msg: "Tag image video sampling failed, falling back to thumbnail",
@@ -582,9 +584,9 @@ export async function processQueueItem({
                   ? await withFallback(getPreparedThumbnail(), "prepareVideoThumbnail")
                   : await getSharedImage();
                 if (imageInput) {
-                  usedVideoThumbnail = isVideo && Boolean(downloadUrl);
+                  usedVideoThumbnail = isVideo;
                   let ocrImage: string | undefined;
-                  if (isVideo && downloadUrl && mode === "llm" && !classificationInput.ocrSegments.length && process.env.OCR_MODEL?.trim()) {
+                  if (isVideo && downloadUrl && !videoRetrievalTimedOut && mode === "llm" && !classificationInput.ocrSegments.length && process.env.OCR_MODEL?.trim()) {
                     try {
                       ocrImage = await extractVideoOcrFrame(downloadUrl, assetExtra?.duration);
                     } catch (error) {
@@ -593,7 +595,11 @@ export async function processQueueItem({
                     }
                   }
                   result = await withFallback(
-                    classifyAssetFeatures({ ...classificationInput, imageInput, ocrImage }),
+                    classifyAssetFeatures({
+                      ...classificationInput, imageInput, ocrImage,
+                      // The remaining budget is for recall and decision, including thumbnail fallback.
+                      ...(videoRetrievalTimedOut ? { boxes: { logo: [], product: [], ip: [] } } : {}),
+                    }),
                     "classifyAssetFeatures",
                   );
                 } else if (!videoSignal) {
@@ -624,8 +630,9 @@ export async function processQueueItem({
               }
               featureDecision = result.diagnostics;
               const video = featureDecision.video;
+              const framesRequested = video?.retrievalFrameTimestamps?.length ?? video?.frameTimestamps.length;
               const partialFrames = video?.framesRetrieved !== undefined &&
-                video.framesRetrieved < video.frameTimestamps.length;
+                framesRequested !== undefined && video.framesRetrieved < framesRequested;
               if (partialFrames || usedVideoThumbnail) {
                 featureDecision.progress = {
                   stage: usedVideoThumbnail ? "thumbnail_fallback" : "partial_video_retrieval",
@@ -633,14 +640,25 @@ export async function processQueueItem({
                 };
                 logger.warn({ msg: "Video feature coverage incomplete",
                   stage: featureDecision.progress.stage,
-                  framesRetrieved: video?.framesRetrieved, framesRequested: video?.frameTimestamps.length });
+                  framesRetrieved: video?.framesRetrieved, framesRequested });
               }
               if (featureDecision.timings || featureDecision.imageFallback) {
                 logger.info({ msg: "Feature decision stages completed", timings: featureDecision.timings,
                   decisionInputMode: featureDecision.decisionInputMode,
                   textFallbackUsed: featureDecision.imageFallback?.used ?? false,
                   fallbackReason: featureDecision.imageFallback?.reason,
-                  framesRetrieved: video?.framesRetrieved, framesRequested: video?.frameTimestamps.length });
+                  framesRetrieved: video?.framesRetrieved, framesRequested,
+                  ...(video && {
+                    sampling: video.sampling, frameTimestamps: video.frameTimestamps,
+                    retrievalFrameTimestamps: video.retrievalFrameTimestamps,
+                    frameLoadFailures: video.frameLoadFailures,
+                    detectorFallbacks: video.detectorFallbacks,
+                    candidatesRetrieved: featureDecision.retrieval?.candidatesRetrieved,
+                    candidatesSentToDecision: video.candidatesSentToDecision,
+                    rejectedByVideoEvidence: video.rejectedByVideoEvidence,
+                    decidedCandidates: featureDecision.decision.result?.matches.map(({ candidateId, confidence }) =>
+                      ({ candidateId, confidence })),
+                  }) });
               }
               if (result.diagnostics.retrieval?.errors.length && result.diagnostics.retrieval.errors.every(error => error.includes("JINA_UNAVAILABLE:"))) {
                 featureDecision.degradation = { reason: "jina_unavailable", budgetMs: featureBudgetMs };
@@ -777,7 +795,8 @@ export async function processQueueItem({
       } as TaggingQueueItemResult, extra.featureRetryInPlace ? queueItem.startsAt?.toISOString() ?? null : extra.featureRetrySourceStartedAt);
       return;
     }
-    if (hasFeatureRecognitionFailure(featureDecision) && !featureDecision?.degradation) {
+    const hasFeatureFailure = hasFeatureRecognitionFailure(featureDecision) && !featureDecision?.degradation;
+    if (hasFeatureFailure && !isVideo) {
       throw Object.assign(new Error("特征识别未完整完成，请重试；已保留诊断记录"), { code: "FEATURE_RECOGNITION_FAILED" });
     }
     const personRecommendation = rawPersonRecommendation
@@ -876,6 +895,13 @@ export async function processQueueItem({
     const hasProductTags = productRecommendationWithTags !== null;
     const hasPersonTags = personRecommendationWithTags !== null;
 
+    const hasOrdinaryOutput = exclusiveResolved.tagsWithScore.length > 0 || aspectRatioTags.length > 0 || effectiveMetadata.length > 0;
+    if (hasFeatureFailure && !hasOrdinaryOutput) {
+      throw Object.assign(new Error("特征识别未完整完成，请重试；已保留诊断记录"), { code: "FEATURE_RECOGNITION_FAILED" });
+    }
+    if (hasFeatureFailure) {
+      logger.warn({ msg: "Video feature recognition incomplete; retaining ordinary output" });
+    }
     if (!hasAiTags && !hasBrandTags && !hasIpTags && !hasProductTags && !hasPersonTags && !teamSetting.isMetadataEnabled) {
       throw Object.assign(new Error("No valid tags predicted"), { code: "NO_VALID_TAGS" });
     }
@@ -894,6 +920,7 @@ export async function processQueueItem({
     if (queueItem.taskType !== "test") {
       const needsManualReview =
         newExtra.evidencePoliciesPending === true ||
+        hasFeatureFailure ||
         isVideoFeatureCoverageIncomplete(featureDecision) ||
         (newExtra.requiredGroupFallback?.unresolved?.length ?? 0) > 0 ||
         newExtra.candidateSelection?.matched === 0;

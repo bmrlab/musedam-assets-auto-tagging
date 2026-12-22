@@ -155,6 +155,11 @@ export type FeatureOcrDiagnostics = {
   error?: string;
 };
 
+export type VideoDetectorFallback = {
+  type: import("./regions").DecisionFeatureType;
+  reason?: "local_frame" | "timeout" | "detector_error";
+};
+
 export type FeatureDecisionDiagnostics = {
   timings?: {
     retrievalMs?: number;
@@ -178,7 +183,16 @@ export type FeatureDecisionDiagnostics = {
   decisionInputMode?: FeatureDecisionInputMode;
   reconciliation?: { suppressedIdentityTagIds: number[] };
   mode?: "llm" | "legacy";
-  video?: { frameTimestamps: number[]; frameLoadFailures: number; framesRetrieved?: number; sampling?: import("./hybrid-video-frames").SamplingDiagnostics };
+  video?: {
+    frameTimestamps: number[];
+    frameLoadFailures: number;
+    retrievalFrameTimestamps?: number[];
+    framesRetrieved?: number;
+    detectorFallbacks?: (VideoDetectorFallback & { timestamp: number })[];
+    sampling?: import("./hybrid-video-frames").SamplingDiagnostics;
+    candidatesSentToDecision?: string[];
+    rejectedByVideoEvidence?: string[];
+  };
   retrieval?: {
     regionsDetected: number;
     regionsSelected: number;

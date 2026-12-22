@@ -53,6 +53,7 @@ export async function runImageDecisionWithTextFallback(
   let referencePreparationMs = 0;
   let imageDiagnostics: FeatureDecisionDiagnostics | undefined;
   const image = await withFeatureBudget(FEATURE_IMAGE_ATTEMPT_BUDGET_MS, async () => {
+    if (!input.sourceImage.trim()) throw new Error("Source image unavailable");
     let prepared: FeatureDecisionCandidate[];
     try {
       prepared = await prepareImages();

@@ -27,7 +27,7 @@ export function imageMemorySnapshot() {
   };
 }
 
-export function withImageDecodeSlot<T>(stage: string, run: () => Promise<T>): Promise<T> {
+export function withImageDecodeSlot<T>(stage: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   return runInAbortableSlot(decodeSlot, async () => {
     throwIfQueueAborted();
     const before = imageMemorySnapshot();
@@ -46,5 +46,5 @@ export function withImageDecodeSlot<T>(stage: string, run: () => Promise<T>): Pr
         });
       }
     }
-  });
+  }, signal);
 }

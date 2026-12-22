@@ -1,3 +1,4 @@
+import { MAX_VIDEO_CREDIT_FRAMES } from "@/lib/tagging-credit";
 import { Prisma, TaggingQueueStatus } from "@/prisma/client";
 import prisma from "@/prisma/prisma";
 import type { DashboardTaskListItem } from "./dashboard-list-data";
@@ -8,12 +9,35 @@ type DashboardTaskRow = {
   startsAt: Date | null;
   endsAt: Date | null;
   creditCost: Prisma.JsonValue;
+  featureRetryInPlace: Prisma.JsonValue;
+  featureImageMode: Prisma.JsonValue;
+  creditPricingVersion: Prisma.JsonValue;
+  creditFrameCount: Prisma.JsonValue;
   result: Prisma.JsonValue;
   assetObjectId: number;
   assetName: string;
   assetSlug: string;
   assetExtra: Prisma.JsonValue;
 };
+
+function getDashboardCreditCost(row: DashboardTaskRow): number | null {
+  const { creditCost, featureRetryInPlace, featureImageMode, creditPricingVersion, creditFrameCount } = row;
+  if (creditCost === 0 && featureRetryInPlace === true) {
+    // Older in-place retries overwrote only the price itself. Recover it from the saved pricing inputs.
+    if (
+      (creditPricingVersion === "video-duration-v1" || creditPricingVersion === "video-duration-v2") &&
+      typeof featureImageMode === "boolean" &&
+      typeof creditFrameCount === "number" && Number.isSafeInteger(creditFrameCount) &&
+      creditFrameCount >= 1 && creditFrameCount <= MAX_VIDEO_CREDIT_FRAMES
+    ) {
+      return creditFrameCount * (featureImageMode ? 2 : 1);
+    }
+    return null;
+  }
+  return typeof creditCost === "number" && Number.isSafeInteger(creditCost) && creditCost >= 0
+    ? creditCost
+    : null;
+}
 
 /**
  * 按已排好序的 id 列表回表，只投影看板展示字段。
@@ -33,6 +57,10 @@ export async function loadDashboardTaskListItems(
         q."startsAt",
         q."endsAt",
         q."extra" -> 'creditCost' AS "creditCost",
+        q."extra" -> 'featureRetryInPlace' AS "featureRetryInPlace",
+        q."extra" -> 'featureImageMode' AS "featureImageMode",
+        q."extra" -> 'creditPricingVersion' AS "creditPricingVersion",
+        q."extra" -> 'creditFrameCount' AS "creditFrameCount",
         CASE
           WHEN q."status" = 'failed' THEN jsonb_build_object(
             'error', CASE
@@ -70,9 +98,7 @@ export async function loadDashboardTaskListItems(
         status: row.status,
         startsAt: row.startsAt,
         endsAt: row.endsAt,
-        creditCost: typeof row.creditCost === "number" && Number.isSafeInteger(row.creditCost) && row.creditCost >= 0
-          ? row.creditCost
-          : null,
+        creditCost: getDashboardCreditCost(row),
         result: (row.result ?? {}) as DashboardTaskListItem["result"],
         assetObject: {
           id: row.assetObjectId,

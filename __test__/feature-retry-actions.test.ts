@@ -45,14 +45,22 @@ beforeEach(() => {
     teamId: 7,
     assetObjectId: 2,
     assetObject: { id: 2 },
-    extra: { featureClassify: true, featureBrand: true, featureImageMode: false },
+    extra: {
+      featureClassify: true,
+      featureBrand: true,
+      featureImageMode: true,
+      creditCost: 16,
+      creditPricingVersion: "video-duration-v2",
+      creditFrameCount: 8,
+      creditDurationMs: 18000,
+    },
     result: { featureDecision: { mode: "llm", decision: { status: "failed" } } },
   });
   m.link.mockResolvedValue({ count: 1 });
   m.count.mockResolvedValue(1);
   m.create.mockResolvedValue({ id: 3, status: "pending" });
 });
-it("requeues the original task for free while retaining evidence and the original mode", async () => {
+it("requeues the original task for free while retaining its evidence and pricing snapshot", async () => {
   const response = await retryFeatures(1);
   expect(response.success).toBe(true);
   expect(m.source).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 1, teamId: 7 } }));
@@ -68,8 +76,11 @@ it("requeues the original task for free while retaining evidence and the origina
         featureRetryInPlace: true,
         featureRetryJobId: 1,
         featureRetrySourceQueueItemId: 1,
-        featureImageMode: false,
-        creditCost: 0,
+        featureImageMode: true,
+        creditCost: 16,
+        creditPricingVersion: "video-duration-v2",
+        creditFrameCount: 8,
+        creditDurationMs: 18000,
         featurePerson: false,
       }),
     }),
@@ -107,6 +118,7 @@ it("requeues a failed in-place feature retry using the same task", async () => {
   source.extra.featureRetryInPlace = true;
   expect(await retryFeatures(1)).toEqual({ success: true, data: { id: 1, status: "pending" } });
   expect(m.create).not.toHaveBeenCalled();
+  expect(m.link.mock.calls[0][0].data.extra.creditCost).toBe(16);
 });
 it.each(["pending", "processing", "failed", "completed"])("polls the original in-place task in %s state", async status => {
   const source = await m.source();

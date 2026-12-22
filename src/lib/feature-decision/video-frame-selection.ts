@@ -1,5 +1,6 @@
 import "server-only";
 
+import { withImageDecodeSlot } from "@/lib/tagging/image-memory";
 import sharp from "sharp";
 
 const SIDE = 32;
@@ -8,13 +9,13 @@ const TILE_PIXELS = 384 * 512;
 export type VideoFrameQuality = { fingerprint: Buffer; sharpness: number; blank: boolean };
 
 /** Small CPU-only preview; no additional detection, embedding or model requests. */
-export async function measureVideoFrame(buffer: Buffer): Promise<VideoFrameQuality> {
-  const fingerprint = await sharp(buffer)
+export async function measureVideoFrame(buffer: Buffer, signal?: AbortSignal): Promise<VideoFrameQuality> {
+  const fingerprint = await withImageDecodeSlot("video-frame-quality", () => sharp(buffer)
     .resize(SIDE, SIDE, { fit: "fill" })
     .toColourspace("srgb")
     .removeAlpha()
     .raw()
-    .toBuffer();
+    .toBuffer(), signal);
   const gray = Array.from({ length: SIDE * SIDE }, (_, index) => {
     const offset = index * 3;
     return (
@@ -64,7 +65,15 @@ export function selectVideoFrames<
   const remaining = unique.sort((a, b) => a.timestamp - b.timestamp);
   const selected: T[] = [];
   // Preserve representatives of different shots before filling temporal coverage.
-  const scenes = remaining.filter((frame) => frame.scene_index != null);
+  const sharpestByScene = new Map<number, T>();
+  for (const frame of remaining) {
+    if (frame.scene_index == null) continue;
+    const previous = sharpestByScene.get(frame.scene_index);
+    if (!previous || frame.sharpness > previous.sharpness) {
+      sharpestByScene.set(frame.scene_index, frame);
+    }
+  }
+  const scenes = [...sharpestByScene.values()].sort((a, b) => a.timestamp - b.timestamp);
   const sceneBudget = Math.min(Math.floor(limit / 2), scenes.length);
   for (let index = 0; index < sceneBudget; index++) {
     const frame =
@@ -75,10 +84,14 @@ export function selectVideoFrames<
     remaining.splice(remaining.indexOf(frame), 1);
   }
   while (remaining.length && selected.length < limit) {
-    if (selected.length) {
+    if (!selected.length) {
+      remaining.sort((a, b) => b.sharpness - a.sharpness || a.timestamp - b.timestamp);
+    } else {
       const distance = (frame: T) =>
         Math.min(...selected.map((previous) => Math.abs(previous.timestamp - frame.timestamp)));
-      remaining.sort((a, b) => distance(b) - distance(a) || b.sharpness - a.sharpness);
+      remaining.sort((a, b) =>
+        distance(b) - distance(a) || b.sharpness - a.sharpness || a.timestamp - b.timestamp,
+      );
     }
     selected.push(remaining.shift()!);
   }
@@ -113,20 +126,21 @@ export function videoSheetLayout(frames: { width: number; height: number }[]) {
 
 export async function createVideoContactSheet(
   frames: { buffer: Buffer; width: number; height: number }[],
+  signal?: AbortSignal,
 ) {
   const { columns, tileWidth, tileHeight } = videoSheetLayout(frames);
   const background = "#181818";
   const tiles = await Promise.all(
     frames.map(async (frame, index) => ({
-      input: await sharp(frame.buffer)
+      input: await withImageDecodeSlot("video-sheet-tile", () => sharp(frame.buffer)
         .resize(tileWidth, tileHeight, { fit: "contain", background })
         .jpeg()
-        .toBuffer(),
+        .toBuffer(), signal),
       left: (index % columns) * tileWidth,
       top: Math.floor(index / columns) * tileHeight,
     })),
   );
-  const buffer = await sharp({
+  const buffer = await withImageDecodeSlot("video-contact-sheet", () => sharp({
     create: {
       width: columns * tileWidth,
       height: Math.ceil(frames.length / columns) * tileHeight,
@@ -136,6 +150,6 @@ export async function createVideoContactSheet(
   })
     .composite(tiles)
     .jpeg({ quality: 88 })
-    .toBuffer();
+    .toBuffer(), signal);
   return { buffer, columns };
 }

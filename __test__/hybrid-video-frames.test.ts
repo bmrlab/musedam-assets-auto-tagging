@@ -36,7 +36,12 @@ it("measures real ffmpeg sampling and detection-frame coverage on synthetic clip
         measurements.push({ requestedStrategy: strategy, sampled: result.frames.length, detected: selected.length, shortShot, ...result.diagnostics });
         expect(result.frames.length).toBeLessThanOrEqual(12);
         expect(selected.length).toBeLessThanOrEqual(8);
-        if (name === "short-product-shot") expect(shortShot).toBe(strategy === "hybrid");
+        if (name === "short-product-shot") {
+          expect(shortShot).toBe(strategy === "hybrid");
+          const retrieval = selectVideoFrames(selected, 4);
+          expect(retrieval.some(frame => frame.timestamp >= 4 && frame.timestamp < 4.5))
+            .toBe(strategy === "hybrid");
+        }
       }
       console.log("SAMPLING_BENCHMARK", name, JSON.stringify(measurements));
     }

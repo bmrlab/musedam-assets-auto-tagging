@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   findUnique: vi.fn(),
+  updateAudit: vi.fn(),
+  createAudit: vi.fn(),
   classifyFeatures: vi.fn(),
   classifyVideo: vi.fn(),
   prepareVideo: vi.fn(),
@@ -62,7 +64,10 @@ vi.mock("@/app/(tagging)/predict", () => ({
   predictAssetTags: mocks.predict,
 }));
 vi.mock("@/app/(tagging)/tagging/settings/lib", () => ({
-  getTaggingSettings: async () => ({ sourceWeights: {}, featureImageMode: mocks.imageMode, featureVideoImageMode: mocks.videoImageMode }),
+  getTaggingSettings: async () => ({
+    sourceWeights: {}, featureImageMode: mocks.imageMode, featureVideoImageMode: mocks.videoImageMode,
+    isTaggingEnabled: true, taggingMode: "direct",
+  }),
 }));
 vi.mock("@/prisma/prisma", () => ({
   default: {
@@ -77,6 +82,7 @@ vi.mock("@/prisma/prisma", () => ({
     productVector: { count: mocks.productCount },
     logoVector: { count: mocks.brandCount },
     ipVector: { count: mocks.ipCount },
+    taggingAuditItem: { updateMany: mocks.updateAudit, createMany: mocks.createAudit },
     taggingQueueItem: { create: mocks.create, update: mocks.update, findUnique: mocks.findUnique },
   },
 }));
@@ -101,6 +107,8 @@ beforeEach(() => {
   mocks.ip.mockResolvedValue(null);
   mocks.findUnique.mockResolvedValue(null);
   mocks.update.mockResolvedValue({});
+  mocks.updateAudit.mockResolvedValue({ count: 0 });
+  mocks.createAudit.mockResolvedValue({ count: 1 });
   mocks.predict.mockResolvedValue({ predictions: {}, tagsWithScore: [], usage: {}, extra: {} });
   mocks.classifyFeatures.mockResolvedValue({
     brand: null,
@@ -145,11 +153,12 @@ async function run(
   snapshot?: boolean,
   retrySourceId?: number,
   inPlace = false,
+  taskType: "test" | "default" = "test",
 ) {
   await processQueueItem({
     id: 1,
     teamId: 7,
-    taskType: "test",
+    taskType,
     assetObjectId: 2,
     startsAt: new Date("2026-11-16T00:00:00.000Z"),
     result: inPlace ? { tagsWithScore: [{ leafTagId: 99 }], metadataPredictions: ["kept"] } : {},
@@ -614,6 +623,18 @@ it("feature-only retry bypasses ordinary prediction and merges into the original
   expect(mocks.predict).not.toHaveBeenCalled();
   expect(mocks.saveRetry).toHaveBeenCalledWith(7, 50, 1, expect.objectContaining({ featureDecision: expect.objectContaining({ decision: expect.objectContaining({ status: "completed" }) }) }), undefined);
 });
+it.each([4, 3])("merges a video retry only when all four selected retrieval frames finish (%s)", async (framesRetrieved) => {
+  mocks.mode = "llm";
+  const classified = await mocks.classifyFeatures();
+  classified.diagnostics.video = {
+    frameTimestamps: [0, 1, 2, 3, 4, 5, 6, 7], retrievalFrameTimestamps: [1, 3, 5, 7],
+    framesRetrieved, frameLoadFailures: 0,
+  };
+  mocks.classifyVideo.mockResolvedValue(classified);
+  await run({ extension: "mp4", downloadUrl: "https://example.test/original.mp4" }, { brand: true }, true, 1, true);
+  expect(mocks.predict).not.toHaveBeenCalled();
+  expect(mocks.saveRetry).toHaveBeenCalledTimes(framesRetrieved === 4 ? 1 : 0);
+});
 it("does not merge a failed feature-only retry into the source", async () => {
   mocks.mode = "llm";
   mocks.classifyFeatures.mockRejectedValue(Error("unavailable"));
@@ -765,5 +786,55 @@ it("retains ordinary tags when video retrieval times out before any frame comple
         }),
       }),
     }),
+  }));
+});
+
+it.each([true, false])("preserves usable ordinary output when a video feature retrieval fails (%s)", async hasTags => {
+  mocks.mode = "llm";
+  mocks.predict.mockResolvedValue({ predictions: {}, tagsWithScore: hasTags ? [{
+    leafTagId: 99, tagPath: ["Scene"], confidenceBySources: { basicInfo: 0.9 }, score: 90,
+  }] : [], extra: {} });
+  mocks.classifyVideo.mockRejectedValue(new Error("Video retrieval unavailable"));
+  await run({ extension: "mp4", downloadUrl: "https://example.test/video.mp4" }, { brand: true },
+    true, undefined, false, "default");
+  if (hasTags) {
+    expect(mocks.createAudit).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ queueItemId: 1, status: "pending", leafTagId: 99 })],
+    });
+  } else {
+    expect(mocks.createAudit).not.toHaveBeenCalled();
+  }
+  expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+    status: hasTags ? "completed" : "failed",
+    result: expect.objectContaining({
+      featureDecision: expect.objectContaining({ decision: expect.objectContaining({ status: "failed" }) }),
+      ...(hasTags ? { outputTypes: expect.objectContaining({ tags: true, features: false }) } :
+        { error: "FEATURE_RECOGNITION_FAILED" }),
+    }),
+  }) }));
+});
+
+it("uses the thumbnail for ordinary tags if sampled frames could not form a sheet", async () => {
+  mocks.prepareVideo.mockResolvedValue({ video: { sourceImage: "" } });
+  const thumbnail = "https://example.test/thumbnail.jpg";
+  mocks.predict.mockImplementation(async (_asset, options) => {
+    expect(await options.loadImage()).toBe(thumbnail);
+    return { predictions: [], tagsWithScore: [], extra: {} };
+  });
+  await run({ extension: "mp4", downloadUrl: "https://example.test/video.mp4", thumbnailAccessUrl: thumbnail },
+    { brand: false, product: false, ip: false }, true);
+  expect(mocks.fetchSource).toHaveBeenCalledWith(thumbnail, "task thumbnail");
+});
+
+it("uses the remaining feature budget for thumbnail recall after a video retrieval timeout", async () => {
+  mocks.mode = "llm";
+  mocks.classifyVideo.mockRejectedValue(new FeatureBudgetExceededError(170_000));
+  const thumbnail = "https://example.test/thumbnail.jpg";
+  await run({
+    extension: "mp4", downloadUrl: "https://example.test/video.mp4", thumbnailAccessUrl: thumbnail,
+  }, { brand: true }, false);
+  expect(mocks.classifyFeatures).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    imageInput: expect.objectContaining({ dataUrl: thumbnail }),
+    boxes: { logo: [], product: [], ip: [] },
   }));
 });

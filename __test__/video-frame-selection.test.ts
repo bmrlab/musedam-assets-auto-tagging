@@ -86,6 +86,18 @@ describe("video evidence selection", () => {
     expect(selected.at(-1)).toBe(frames.at(-1));
   });
 
+  it("keeps the clearest representative when several samples come from one shot", () => {
+    const frames = [0, 1, 2, 3, 4, 5].map(timestamp => ({
+      timestamp,
+      scene_index: timestamp < 4 ? 1 : 2,
+      sharpness: timestamp === 2 || timestamp === 5 ? 100 : 10,
+      blank: false,
+      fingerprint: Buffer.alloc(32 * 32 * 3, 10 + timestamp * 18),
+    }));
+    const selected = selectVideoFrames(frames, 4);
+    expect(selected).toEqual(expect.arrayContaining([frames[2], frames[5]]));
+  });
+
   it.each([0.25, 9 / 16, 1, 16 / 9, 4])(
     "fits aspect %s without increasing the old sheet pixel budget",
     (ratio) => {
