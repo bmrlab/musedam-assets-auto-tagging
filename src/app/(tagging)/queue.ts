@@ -574,6 +574,7 @@ export async function processQueueItem({
                   classifyVideoAssetFeatures({ ...classificationInput, videoUrl: downloadUrl, signal: videoSignal,
                     ...(retrievalDeadlineAt === undefined ? {} : {
                       retrievalDeadlineAt,
+                      featureDeadlineAt: featureStarted + featureBudgetMs,
                       preparationTimeoutMs: Math.max(0, Math.min(60_000, retrievalDeadlineAt - Date.now())),
                     }),
                     ...(imageMode ? { prepareVideo: () => getSharedVideo(classificationInput.onProgress) } : {}) })
@@ -663,6 +664,7 @@ export async function processQueueItem({
                     candidatesRetrieved: featureDecision.retrieval?.candidatesRetrieved,
                     candidatesSentToDecision: video.candidatesSentToDecision,
                     rejectedByVideoEvidence: video.rejectedByVideoEvidence,
+                    evidenceRechecks: video.evidenceRechecks,
                     decidedCandidates: featureDecision.decision.result?.matches.map(({ candidateId, confidence }) =>
                       ({ candidateId, confidence })),
                   }) });

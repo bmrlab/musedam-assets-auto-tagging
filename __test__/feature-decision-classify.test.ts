@@ -804,6 +804,61 @@ it("keeps a completed frame when a different video frame exhausts the retrieval 
   expect(result.brand?.matches?.map(({ assetLogoId }) => assetLogoId)).toEqual(["first"]);
 });
 
+it.each([
+  { scenario: "a supplemental hit", visualFrameIndex: 2, hit: true, timeLeftMs: 60_000, calls: 2, matched: true },
+  { scenario: "a supplemental miss", visualFrameIndex: 2, hit: false, timeLeftMs: 60_000, calls: 2, matched: false },
+  { scenario: "an already searched frame", visualFrameIndex: 1, hit: true, timeLeftMs: 60_000, calls: 1, matched: true },
+  { scenario: "an exhausted budget", visualFrameIndex: 2, hit: true, timeLeftMs: 0, calls: 1, matched: false },
+])("validates the image decision with $scenario", async ({ visualFrameIndex, hit, timeLeftMs, calls, matched }) => {
+  const firstFrame = { imageInput: { ...imageInput, sourceImage: undefined }, timestamp: 0 };
+  const citedFrame = { imageInput: { ...imageInput, sourceImage: undefined }, timestamp: 6.2 };
+  const productName = "兰芝致美紧颜焕彩三重凝萃精华水";
+  const product = {
+    assetProductId: "product-first", productName, productTypeId: null, productTypeName: "Products",
+    description: "", generalCategory: "", confidence: 95, similarity: 0.83, imageSimilarity: 0.83,
+    descriptionSimilarity: 0, detectionIndex: 0, detectionIndices: [], recommendedTags: [],
+  };
+  const productResult = (matches: typeof product[]) => ({
+    matches, topMatches: matches, bestMatch: matches[0] ?? null, noConfidentMatch: !matches.length,
+    winningDetectionIndex: matches.length ? 0 : null, rawDetections: [],
+    detections: [{ detectionIndex: 0, sourceDetectionIndices: [],
+      box: box(0), topMatches: matches, bestMatch: matches[0] ?? null, noConfidentMatch: !matches.length }],
+  });
+  mocks.products.mockResolvedValue([{
+    id: product.assetProductId, name: productName, notes: "", images: [{ objectKey: "reference-product" }], tags: [],
+  }]);
+  mocks.product.mockResolvedValueOnce(productResult([product])).mockResolvedValueOnce(productResult(hit ? [product] : []));
+  mocks.logo.mockResolvedValueOnce({ topMatches: [logo("first")], bestMatch: logo("first") })
+    .mockResolvedValueOnce({ topMatches: [logo(hit ? "first" : "different-identity")] });
+  mocks.decision.mockResolvedValue({
+    decision: {
+      status: "completed", result: { outcome: "matched", matches: [
+        { ...decisionMatch("first"), visualFrameIndex },
+        { ...decisionMatch("first"), candidateId: "product:product-first", visualFrameIndex },
+      ] },
+    },
+  });
+  const result = await classifyAssetFeatures({
+    teamId: 1, enabledTypes: ["logo", "product"], imageMode: true, fileName: "官方_致美水乳_心连心",
+    video: {
+      frames: [firstFrame, citedFrame], retrievalFrames: [firstFrame], sourceImage: "video-sheet",
+      sheetColumns: 2, frameLoadFailures: 0, signal: new AbortController().signal,
+      featureDeadlineAt: Date.now() + timeLeftMs,
+    },
+  });
+  const identities = ["logo:first", "product:product-first"];
+  expect(result.diagnostics.decisionInputMode).toBe("image");
+  expect(mocks.decision).toHaveBeenCalledTimes(1);
+  expect(mocks.logo).toHaveBeenCalledTimes(calls);
+  expect(mocks.product).toHaveBeenCalledTimes(calls);
+  expect(result.diagnostics.decision.result?.matches.map(match => match.candidateId)).toEqual(matched ? identities : []);
+  expect(result.brand?.matches?.map(match => match.assetLogoId) ?? []).toEqual(matched ? ["first"] : []);
+  expect(result.product?.matches.map(match => match.assetProductId) ?? []).toEqual(matched ? ["product-first"] : []);
+  expect(result.diagnostics.video?.evidenceRechecks).toEqual(visualFrameIndex === 1 ? undefined : [
+    { timestamp: citedFrame.timestamp, confirmedCandidateIds: matched ? identities : [] },
+  ]);
+});
+
 it("uses a full frame for recall after a slow detector while still requiring decision evidence", async () => {
   vi.useFakeTimers();
   try {

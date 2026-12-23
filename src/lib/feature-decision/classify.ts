@@ -52,6 +52,7 @@ import { allowsLogoFolderMatch, logoFolderAlias } from "./path-candidates";
 import type {
   FeatureDecisionCandidate,
   FeatureDecisionDiagnostics,
+  FeatureDecisionResponse,
   VideoDetectorFallback,
   FeatureLlmContext,
 } from "./types";
@@ -98,6 +99,7 @@ type FeatureClassificationInput = FeatureLlmContext & {
           sheetColumns: number;
           frameLoadFailures: number;
           retrievalDeadlineAt?: number;
+          featureDeadlineAt?: number;
           retrievalFrames?: FeatureFrame[];
           signal: AbortSignal;
           decisionSignal?: AbortSignal;
@@ -109,6 +111,8 @@ type FeatureClassificationInput = FeatureLlmContext & {
 const MAX_VIDEO_CANDIDATES = 15;
 const videoRetrievalSlot = pLimit(2);
 const QUEUE_VIDEO_DETECTION_BUDGET_MS = 45_000;
+const VIDEO_EVIDENCE_RECHECK_BUDGET_MS = 30_000;
+const VIDEO_EVIDENCE_FINISH_BUFFER_MS = 2_000;
 
 /** Detection and crops supply candidates. One decision owns final identities for the asset. */
 async function retrieveFrameFeatures({
@@ -393,6 +397,60 @@ async function retrieveVideoFrame(
   }
 }
 
+/** Check only the missing frames and identities cited by the image decision. */
+async function recheckVideoEvidence(
+  video: NonNullable<FeatureClassificationInput["video"]>,
+  result: FeatureDecisionResponse,
+  candidates: FeatureDecisionCandidate[],
+  context: FeatureLlmContext,
+  onProgress?: FeatureClassificationInput["onProgress"],
+) {
+  const initialTimestamps = new Set((video.retrievalFrames ?? video.frames).map(frame => frame.timestamp));
+  const byId = new Map(candidates.map(candidate => [candidate.candidateId, candidate]));
+  const requests = new Map<FeatureFrame, Map<string, "logo" | "product">>();
+  for (const match of result.matches) {
+    const frame = video.frames[(match.visualFrameIndex ?? 0) - 1];
+    const candidate = byId.get(match.candidateId);
+    if (!frame || initialTimestamps.has(frame.timestamp) || !candidate?.referenceImage ||
+        !match.evidence.includes("visual") || (candidate.featureType !== "logo" && candidate.featureType !== "product")) continue;
+    const identities = requests.get(frame) ?? new Map();
+    identities.set(candidate.candidateId, candidate.featureType);
+    requests.set(frame, identities);
+  }
+  if (!requests.size) return undefined;
+
+  const deadline = Math.min(
+    Date.now() + VIDEO_EVIDENCE_RECHECK_BUDGET_MS,
+    (video.featureDeadlineAt ?? Infinity) - VIDEO_EVIDENCE_FINISH_BUFFER_MS,
+  );
+  if (deadline > Date.now()) onProgress?.("video_evidence_recheck");
+  const rechecks = await trackClassificationEmbeddings({ ...context, frameCount: requests.size }, () =>
+    Promise.all([...requests].map(async ([frame, identities]) => {
+      const confirmed = new Map<string, { localized: boolean }>();
+      if (deadline <= Date.now()) return [frame.timestamp, confirmed] as const;
+      const observed = await retrieveVideoFrame(frame, {
+        teamId: context.teamId,
+        enabledTypes: [...new Set(identities.values())],
+        mode: "llm",
+      }, { ...video, retrievalDeadlineAt: deadline });
+      for (const match of observed?.output.brand?.topMatches ?? []) {
+        const id = `logo:${match.assetLogoId}`;
+        if (identities.has(id)) confirmed.set(id, { localized: false });
+      }
+      for (const region of observed?.output.product?.detections ?? []) {
+        for (const match of region.topMatches) {
+          const id = `product:${match.assetProductId}`;
+          if (match.similarity > 0 && identities.has(id)) {
+            confirmed.set(id, { localized: region.sourceDetectionIndices.length > 0 || confirmed.get(id)?.localized === true });
+          }
+        }
+      }
+      return [frame.timestamp, confirmed] as const;
+    })),
+  );
+  return new Map(rechecks);
+}
+
 function mergeVideoRetrieval(
   frames: FrameRetrieval[],
   thresholds: Awaited<ReturnType<typeof getFeatureThresholds>>,
@@ -667,7 +725,7 @@ export async function classifyAssetFeatures(
   };
   let videoDecisionDetails: Pick<
     NonNullable<FeatureDecisionDiagnostics["video"]>,
-    "candidatesSentToDecision" | "rejectedByVideoEvidence"
+    "candidatesSentToDecision" | "rejectedByVideoEvidence" | "evidenceRechecks"
   > | undefined;
   if (mode === "legacy") {
     output.diagnostics = {
@@ -992,11 +1050,23 @@ export async function classifyAssetFeatures(
     if (video) {
       videoDecisionDetails = { candidatesSentToDecision: candidates.map(candidate => candidate.candidateId) };
       if (rawDecision) {
+        const usedImages = output.diagnostics.decisionInputMode === "image";
+        const evidenceRechecks = usedImages && decision.decision.status === "completed"
+          ? await recheckVideoEvidence(video, rawDecision, candidates, {
+              teamId, queueItemId: input.queueItemId, assetObjectId: input.assetObjectId,
+            }, input.onProgress)
+          : undefined;
+        if (evidenceRechecks?.size) {
+          videoDecisionDetails.evidenceRechecks = [...evidenceRechecks].map(([timestamp, confirmed]) => ({
+            timestamp, confirmedCandidateIds: [...confirmed.keys()],
+          }));
+        }
         const filtered = filterVideoIdentityMatches(rawDecision, candidates, {
           frameTimestamps: video.frames.map(frame => frame.timestamp),
-          imageMode: output.diagnostics.decisionInputMode === "image",
+          imageMode: usedImages,
           ocr: ocr.segments,
           fileName: input.fileName,
+          evidenceRechecks,
         });
         output.diagnostics.decision.result = filtered;
         const keptIds = new Set(filtered.matches.map(match => match.candidateId));

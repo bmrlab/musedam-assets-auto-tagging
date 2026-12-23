@@ -123,7 +123,13 @@ export function getScoredFeaturePredictions(diagnostics: FeatureDecisionDiagnost
 export function filterVideoIdentityMatches(
   result: FeatureDecisionResponse,
   candidates: FeatureDecisionCandidate[],
-  input: { frameTimestamps: number[]; imageMode: boolean; ocr: string[]; fileName?: string },
+  input: {
+    frameTimestamps: number[];
+    imageMode: boolean;
+    ocr: string[];
+    fileName?: string;
+    evidenceRechecks?: ReadonlyMap<number, ReadonlyMap<string, { localized: boolean }>>;
+  },
 ): FeatureDecisionResponse {
   const byId = new Map(candidates.map(candidate => [candidate.candidateId, candidate]));
   const products = candidates.filter(candidate => candidate.featureType === "product")
@@ -137,8 +143,10 @@ export function filterVideoIdentityMatches(
     const evidence = new Set(match.evidence);
     const timestamp = match.visualFrameIndex == null ? undefined
       : input.frameTimestamps[match.visualFrameIndex - 1];
+    const recheck = timestamp === undefined ? undefined : input.evidenceRechecks?.get(timestamp);
+    const confirmed = recheck?.get(match.candidateId);
     const frameSupportsCandidate = timestamp !== undefined &&
-      (!candidate.sampleTimes?.length || candidate.sampleTimes.includes(timestamp));
+      (recheck ? Boolean(confirmed) : !candidate.sampleTimes?.length || candidate.sampleTimes.includes(timestamp));
     const visual = input.imageMode && Boolean(candidate.referenceImage) &&
       evidence.has("visual") && frameSupportsCandidate;
     if (candidate.featureType === "logo") {
@@ -146,7 +154,7 @@ export function filterVideoIdentityMatches(
         (evidence.has("ocr") && Boolean(candidate.ocrMatch)) ||
         (evidence.has("path") && Boolean(candidate.folderMatch));
     }
-    const localized = candidate.regionEvidence?.some(region => !region.wholeAssetFallback);
+    const localized = recheck ? confirmed?.localized : candidate.regionEvidence?.some(region => !region.wholeAssetFallback);
     return (visual && (localized || Boolean(candidate.metadataMatches?.length) ||
         namedInOcr.has(candidate.candidateId))) ||
       (evidence.has("ocr") && namedInOcr.has(candidate.candidateId)) ||

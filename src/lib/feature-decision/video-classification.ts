@@ -137,6 +137,7 @@ export async function classifyVideoAssetFeatures(
   input: Parameters<typeof prepareVideoAssetEvidence>[0] & {
     prepareVideo?: () => ReturnType<typeof prepareVideoAssetEvidence>;
     retrievalDeadlineAt?: number;
+    featureDeadlineAt?: number;
   },
 ) {
   const prepared = await (input.prepareVideo?.() ?? prepareVideoAssetEvidence(input));
@@ -154,6 +155,7 @@ export async function classifyVideoAssetFeatures(
       : {
           ...video,
           retrievalDeadlineAt: input.retrievalDeadlineAt,
+          featureDeadlineAt: input.featureDeadlineAt,
           retrievalFrames: selectVideoFrames(video.frames,
             input.retrievalDeadlineAt - Date.now() >= QUEUE_VIDEO_TWO_WAVE_BUDGET_MS
               ? QUEUE_VIDEO_RETRIEVAL_FRAME_LIMIT : QUEUE_VIDEO_RETRIEVAL_FRAMES_PER_WAVE),

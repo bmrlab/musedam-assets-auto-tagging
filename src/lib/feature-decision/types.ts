@@ -192,6 +192,7 @@ export type FeatureDecisionDiagnostics = {
     sampling?: import("./hybrid-video-frames").SamplingDiagnostics;
     candidatesSentToDecision?: string[];
     rejectedByVideoEvidence?: string[];
+    evidenceRechecks?: { timestamp: number; confirmedCandidateIds: string[] }[];
   };
   retrieval?: {
     regionsDetected: number;
