@@ -1,5 +1,5 @@
 import { getQueueFeatureBudgetMs, getVideoRetrievalDeadline } from "@/lib/feature-decision/config";
-import { saveFeatureRetry } from "./tagging/review/feature-retry-worker";
+import { redirectSupersededFeatureRetry, saveFeatureRetry } from "./tagging/review/feature-retry-worker";
 import { JinaUnavailableError } from "@/lib/brand/jina-circuit";
 import { FeatureBudgetExceededError, withFeatureBudget } from "@/lib/tagging/operation-budget";
 import { getAssetFeatureImageMode, getTaggingCreditQuote } from "@/lib/tagging-credit";
@@ -335,9 +335,16 @@ export async function processQueueItem({
 
   try {
     await assertTeamTaggingEnabled(queueItem.teamId);
+    const extra = queueItem.extra as TaggingQueueItemExtra;
+    if (extra?.featureRetryInPlace) {
+      const redirect = await redirectSupersededFeatureRetry(queueItem);
+      if (redirect) {
+        logger.info({ msg: "Feature retry superseded by newer review batch", ...redirect });
+        return;
+      }
+    }
     assetObject = await logStepFinished("refreshMuseDAMAsset", refreshQueuedAsset(queueItem.teamId, assetObject));
     throwIfQueueAborted();
-    const extra = queueItem.extra as TaggingQueueItemExtra;
     const featureRetrySourceId = extra?.featureRetrySourceQueueItemId;
     const featureClassify = extra?.featureClassify === true;
     // Missing child fields are legacy queue items, for which all classifications were enabled.
@@ -793,6 +800,7 @@ export async function processQueueItem({
       await saveFeatureRetry(teamId, featureRetrySourceId, queueItem.id, {
         featureDecision, brandRecommendation, ipRecommendation, productRecommendation,
       } as TaggingQueueItemResult, extra.featureRetryInPlace ? queueItem.startsAt?.toISOString() ?? null : extra.featureRetrySourceStartedAt);
+      logger.info({ msg: "Feature retry completed", sourceQueueItemId: featureRetrySourceId });
       return;
     }
     const hasFeatureFailure = hasFeatureRecognitionFailure(featureDecision) && !featureDecision?.degradation;

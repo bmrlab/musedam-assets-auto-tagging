@@ -24,3 +24,4 @@ export const PROCESSING_TIMING_VERSION = 2;
 export const QUEUE_ITEM_HEADROOM_SECONDS = 20;
 // 取消的排队任务复用 failed 状态，并用 result.error 区分，避免数据库 schema migration。
 export const CANCELLED_TASK_ERROR_CODE = "CANCELLED";
+export const SUPERSEDED_FEATURE_RETRY_CODE = "FEATURE_RETRY_SUPERSEDED";

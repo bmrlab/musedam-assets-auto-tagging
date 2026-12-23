@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { saveFeatureRetry } from "@/app/(tagging)/tagging/review/feature-retry-worker";
+import { redirectSupersededFeatureRetry, saveFeatureRetry } from "@/app/(tagging)/tagging/review/feature-retry-worker";
+import type { TaggingQueueItem } from "@/prisma/client";
 import { beforeEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   source: vi.fn(),
@@ -9,13 +10,19 @@ const m = vi.hoisted(() => ({
   create: vi.fn(),
   updateJob: vi.fn(),
   owned: vi.fn(),
+  lock: vi.fn(),
+  forward: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/tagging/queue-execution", () => ({ assertQueueExecutionOwned: m.owned }));
+vi.mock("@/lib/tagging/team-suspension", () => ({ assertTeamTaggingEnabled: vi.fn() }));
 vi.mock("@/prisma/prisma", () => ({
   default: {
+    taggingAuditItem: { findFirst: m.newer },
     $transaction: async (run: (tx: unknown) => unknown) =>
       run({
+        $queryRaw: m.lock,
+        $executeRaw: m.forward,
         taggingQueueItem: {
           findFirstOrThrow: m.source,
           updateMany: m.updateSource,
@@ -44,6 +51,7 @@ beforeEach(() => {
     },
   });
   m.updateSource.mockResolvedValue({ count: 1 });
+  m.forward.mockResolvedValue(1);
   m.newer.mockResolvedValue(null);
 });
 it("merges only features and creates a feature review carrier without touching reviewed tags", async () => {
@@ -131,4 +139,52 @@ it("rejects an in-place retry result from a superseded execution", async () => {
   source.extra = { featureRetryInPlace: true };
   await expect(saveFeatureRetry(7, 1, 1, {}, "2020-01-01T00:00:00.000Z")).rejects.toThrow("SUPERSEDED");
   expect(m.updateSource).not.toHaveBeenCalled();
+});
+
+it.each([
+  { latest: "incomplete", status: "completed", scoped: false, forward: true },
+  { latest: "complete", status: "completed", scoped: false, forward: false },
+  { latest: "in progress", status: "processing", scoped: false, forward: false },
+  { latest: "reviewed features", status: "completed", scoped: true, forward: false },
+  { latest: "cancelled", status: "failed", scoped: false, forward: false },
+])("settles an old retry when the latest batch is $latest", async ({ latest, status, scoped, forward }) => {
+  const source = await m.source() as TaggingQueueItem;
+  source.status = "processing";
+  source.startsAt = new Date();
+  source.extra = {
+    featureRetryInPlace: true, featureRetrySourceQueueItemId: source.id, executionAttempt: "owner",
+    featureBrand: true, featureProduct: true, featureIp: false, creditCost: 1, featureImageMode: false,
+  };
+  const newest = {
+    ...source, id: 9, status,
+    extra: {
+      featureClassify: true, featureBrand: true, featureProduct: true, featureIp: true,
+      creditCost: 16, featureImageMode: true, ...(scoped ? { featureReview: { scoped: true } } : {}),
+      ...(latest === "cancelled" ? { featureRetryInPlace: true } : {}),
+    },
+    result: {
+      featureDecision: { mode: "llm", decision: { status: latest === "complete" ? "completed" : "failed" } },
+      ...(latest === "cancelled" ? { error: "CANCELLED" } : {}),
+    },
+  };
+  m.newer.mockResolvedValueOnce({ id: 10 }).mockResolvedValueOnce({ queueItem: newest });
+  expect(await redirectSupersededFeatureRetry(source)).toEqual({ newestQueueItemId: 9, forwarded: forward });
+  expect(m.updateSource).toHaveBeenCalledOnce();
+  expect(m.forward).toHaveBeenCalledTimes(forward ? 1 : 0);
+  if (forward) {
+    const [, extra, targetId] = m.forward.mock.calls[0];
+    expect(targetId).toBe(9);
+    expect(JSON.parse(extra)).toMatchObject({
+      featureRetrySourceQueueItemId: 9, featureRetryInPlace: true,
+      featureImageMode: true, creditCost: 16, featureIp: false,
+    });
+  }
+  expect(m.updateSource).toHaveBeenLastCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ id: 1, teamId: 7, status: "processing", startsAt: source.startsAt }),
+    data: expect.objectContaining({
+      status: "failed", result: expect.objectContaining({
+        error: "FEATURE_RETRY_SUPERSEDED", supersededByQueueItemId: 9, tagsWithScore: [{ leafTagId: 99 }],
+      }),
+    }),
+  }));
 });

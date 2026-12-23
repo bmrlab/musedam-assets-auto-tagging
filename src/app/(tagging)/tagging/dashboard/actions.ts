@@ -4,6 +4,7 @@ import {
   ASSET_TAGGING_CONCURRENCY,
   CANCELLED_TASK_ERROR_CODE,
   PROCESSING_TIMING_VERSION,
+  SUPERSEDED_FEATURE_RETRY_CODE,
 } from "@/app/(tagging)/queue-config";
 import { ServerActionResult } from "@/lib/serverAction";
 import { slugToId } from "@/lib/slug";
@@ -45,22 +46,19 @@ const THUMBNAIL_SYNC_BUDGET_MS = 800;
 // Asset controls must never requeue administrative imports (especially overwrite jobs).
 const DASHBOARD_TASK_FILTER = { taskType: { not: "test" as const }, assetObjectId: { not: null } };
 
-// 取消任务落为 failed + result.error=CANCELLED，不需要数据库 migration。
+// 取消和被更新批次替代的补跑沿用 failed 状态，通过错误码排除在待处理失败之外。
 // JSON path 缺失时比较结果是 NULL，因此要显式接纳 error 不存在的普通失败任务。
-const FAILED_NOT_CANCELLED_FILTER: Prisma.TaggingQueueItemWhereInput = {
+const SKIPPED_QUEUE_CODES = [CANCELLED_TASK_ERROR_CODE, SUPERSEDED_FEATURE_RETRY_CODE];
+const ACTIONABLE_FAILURE_FILTER: Prisma.TaggingQueueItemWhereInput = {
   status: "failed",
   OR: [
     { result: { path: ["error"], equals: Prisma.AnyNull } },
-    { NOT: { result: { path: ["error"], equals: CANCELLED_TASK_ERROR_CODE } } },
+    { NOT: { OR: SKIPPED_QUEUE_CODES.map(code => ({ result: { path: ["error"], equals: code } })) } },
   ],
 };
 
-// NOT (failed AND cancelled) — 与原先三段 OR 等价，条件更短。
-const ALL_NOT_CANCELLED_FILTER: Prisma.TaggingQueueItemWhereInput = {
-  NOT: {
-    status: "failed",
-    result: { path: ["error"], equals: CANCELLED_TASK_ERROR_CODE },
-  },
+const VISIBLE_TASK_FILTER: Prisma.TaggingQueueItemWhereInput = {
+  OR: [{ status: { not: "failed" } }, ACTIONABLE_FAILURE_FILTER],
 };
 
 // 原生聚合 SQL 用的时间参数：统一转成带时区的 ISO 字符串再显式 cast，
@@ -86,8 +84,7 @@ export async function fetchDashboardStats(): Promise<
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
 
-      // 各状态计数与本月 / 今日完成数合并成一次扫描；failed 排除批量取消的任务
-      // （result.error = CANCELLED，与 FAILED_NOT_CANCELLED_FILTER 一致）。
+      // 各状态计数与本月 / 今日完成数合并成一次扫描，失败计数与列表筛选一致。
       // 近期完成样本与聚合并行，缩短统计接口墙钟时间。
       const [[counts], totalAssets, recentCompletedTasks] = await Promise.all([
         prisma.$queryRaw<
@@ -107,7 +104,7 @@ export async function fetchDashboardStats(): Promise<
             count(*) FILTER (WHERE "status" = 'pending') AS "pending",
             count(*) FILTER (
               WHERE "status" = 'failed'
-                AND ("result" ->> 'error') IS DISTINCT FROM ${CANCELLED_TASK_ERROR_CODE}
+                AND COALESCE("result" ->> 'error', '') NOT IN (${Prisma.join(SKIPPED_QUEUE_CODES)})
             ) AS "failed",
             count(*) FILTER (
               WHERE "status" = 'completed' AND "endsAt" >= ${sqlTimestamp(startOfMonth)}
@@ -212,8 +209,8 @@ export async function fetchProcessingTasks(
         filter === "processing"
           ? { status: { in: ["processing", "pending"] as TaggingQueueStatus[] } }
           : filter === "failed"
-            ? FAILED_NOT_CANCELLED_FILTER
-            : ALL_NOT_CANCELLED_FILTER;
+            ? ACTIONABLE_FAILURE_FILTER
+            : VISIBLE_TASK_FILTER;
       const keyword = search.trim();
       const whereClause: Prisma.TaggingQueueItemWhereInput = {
         teamId,
@@ -386,7 +383,7 @@ export async function retryFailedTask(taskId: number): Promise<ServerActionResul
   return withAuth(async ({ team: { id: teamId } }) => {
     try {
       const task = await prisma.taggingQueueItem.findFirst({
-        where: { id: taskId, teamId, ...DASHBOARD_TASK_FILTER, status: "failed" },
+        where: { id: taskId, teamId, ...DASHBOARD_TASK_FILTER, ...ACTIONABLE_FAILURE_FILTER },
       });
 
       if (!task) {
@@ -424,7 +421,7 @@ export async function retryAllFailedTasks(): Promise<ServerActionResult<{ count:
   return withAuth(async ({ team: { id: teamId } }) => {
     try {
       const result = await prisma.$transaction(async tx => {
-        const where = { teamId, ...DASHBOARD_TASK_FILTER, ...FAILED_NOT_CANCELLED_FILTER };
+        const where = { teamId, ...DASHBOARD_TASK_FILTER, ...ACTIONABLE_FAILURE_FILTER };
         const retries = await tx.taggingQueueItem.findMany({
           where: { ...where, extra: { path: ["featureRetryInPlace"], equals: true } },
           select: { id: true },

@@ -8,6 +8,7 @@ import { assertTeamTaggingEnabled } from "@/lib/tagging/team-suspension";
 import { Prisma, type TaggingQueueItemExtra, type TaggingQueueItemResult } from "@/prisma/client";
 import prisma from "@/prisma/prisma";
 import { isScopedFeatureReviewComplete } from "./feature-review";
+import { buildFeatureRetryExtra } from "./feature-retry-worker";
 
 export async function getFeatureRetryStatus(sourceId: number) {
   return withAuth(async ({ team: { id: teamId } }) => {
@@ -99,21 +100,7 @@ export async function retryFeatures(sourceId: number) {
           status: "pending",
           startsAt: null,
           endsAt: null,
-          // Keep the original evidence and review rows while only features are rerun.
-          extra: {
-            ...extra,
-            featureRetryInPlace: true,
-            featureRetryJobId: source.id,
-            featureRetrySourceQueueItemId: source.id,
-            featureRetrySourceStartedAt: source.startsAt?.toISOString() ?? null,
-            featureClassify: true,
-            featureBrand: flags.brand,
-            featureProduct: flags.product,
-            featureIp: flags.ip,
-            featurePerson: false,
-            interruptedAttempts: 0,
-            rerunRequested: false,
-          } as Prisma.InputJsonObject,
+          extra: buildFeatureRetryExtra(source, flags),
         },
       });
       if (!linked.count) throw Error("FEATURE_REVIEW_CHANGED");

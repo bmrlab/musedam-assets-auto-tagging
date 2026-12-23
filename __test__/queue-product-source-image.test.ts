@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   saveRetry: vi.fn(),
+  redirectRetry: vi.fn(),
   product: vi.fn(),
   brand: vi.fn(),
   ip: vi.fn(),
@@ -32,7 +33,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/app/(tagging)/tagging/review/feature-retry-worker", () => ({ saveFeatureRetry: mocks.saveRetry }));
+vi.mock("@/app/(tagging)/tagging/review/feature-retry-worker", () => ({
+  redirectSupersededFeatureRetry: mocks.redirectRetry,
+  saveFeatureRetry: mocks.saveRetry,
+}));
 vi.mock("@/lib/tagging/refresh-asset", () => ({ refreshQueuedAsset: async (_teamId: number, asset: unknown) => asset }));
 vi.mock("@/lib/product/tagging-product-classification", () => ({
   classifyAssetProductRecommendation: mocks.product,
@@ -658,6 +662,16 @@ it("saves in-place feature evidence against the current execution of the origina
   await run({ extension: "jpg", downloadUrl: "https://example.test/original.jpg" }, { brand: true }, undefined, 1, true);
   expect(mocks.saveRetry).toHaveBeenCalledWith(7, 1, 1, expect.any(Object), "2026-11-16T00:00:00.000Z");
   expect(mocks.create).not.toHaveBeenCalled();
+});
+
+it("settles an obsolete feature retry before loading video evidence or running models", async () => {
+  mocks.redirectRetry.mockResolvedValue({ newestQueueItemId: 20, forwarded: true });
+  await run({ extension: "mp4", downloadUrl: "https://example.test/video.mp4" }, { brand: true }, true, 1, true);
+  expect(mocks.redirectRetry).toHaveBeenCalledOnce();
+  expect(mocks.prepareVideo).not.toHaveBeenCalled();
+  expect(mocks.classifyVideo).not.toHaveBeenCalled();
+  expect(mocks.predict).not.toHaveBeenCalled();
+  expect(mocks.saveRetry).not.toHaveBeenCalled();
 });
 
 it("allows image-mode videos past the former 240s cutoff and keeps one classification pass", async () => {

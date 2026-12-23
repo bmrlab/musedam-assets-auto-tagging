@@ -76,6 +76,7 @@ declare module "@/prisma/client" {
     featureRetryJobId: number;
     featureRetrySourceQueueItemId: number;
     featureRetrySourceStartedAt: string | null;
+    executionAttempt: string;
     /** Immutable image mode and price captured at enqueue time. */
     featureImageMode: boolean;
     creditCost: number;
@@ -290,6 +291,7 @@ declare module "@/prisma/client" {
     metadataPredictions: import("@/lib/metadata/types").MetadataPrediction[];
     featureDecision: import("@/lib/feature-decision/types").FeatureDecisionDiagnostics;
     error: string;
+    supersededByQueueItemId: number;
     /** 失败时的可读错误信息（error 为错误码，message 为原始异常信息） */
     message: string;
     predictions: SourceBasedTagPredictions;
