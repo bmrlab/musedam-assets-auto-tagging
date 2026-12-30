@@ -1,6 +1,7 @@
 import { AUTH_TOKEN_HEADER, getAuthSession } from "@/app/(auth)/requestAuth";
 import { withTagManagementAuth } from "@/app/tags/tagManagementAuth";
 import { isAdminUserSlug } from "@/lib/admin";
+import { reviewedBatch, restoreReviewedBatch } from "@/musedam/tags/restoreReviewedBatch";
 import { repairInput, restoreHiddenTags } from "@/musedam/tags/restoreHiddenTags";
 import { inspectTagConflicts } from "@/musedam/tags/syncFromMuseDAM";
 
@@ -25,9 +26,14 @@ export async function POST(request: Request) {
   const session = await getAuthSession();
   if (!session?.team || !isAdminUserSlug(session.user?.slug))
     return new Response(null, { status: 403 });
-  const input = repairInput.safeParse(await request.json().catch(() => null));
+  const input = repairInput.or(reviewedBatch).safeParse(await request.json().catch(() => null));
   if (!input.success) return new Response(null, { status: 400 });
   return withTagManagementAuth(async ({ user, team }) => {
+    if ("snapshot" in input.data) {
+      const restored = await restoreReviewedBatch(team, user.id);
+      console.info("Restored reviewed tag snapshot", { teamId: team.id, userId: user.id, restored });
+      return { success: true, data: { restored } };
+    }
     const restored = await restoreHiddenTags(team, user.id, input.data);
     console.info("Restored hidden fourth-level tags", {
       teamId: team.id,

@@ -36,3 +36,13 @@ it("only inspects the authenticated team and never exposes upstream errors", asy
   expect(failure.status).toBe(502);
   expect(await failure.text()).toBe("");
 });
+
+it("rejects unreviewed batch requests even for an app administrator", async () => {
+  auth.mockResolvedValue({ user: { slug: "u/1" }, team: { id: 1, slug: "t/42" } });
+  const response = await POST(new Request(url, {
+    method: "POST",
+    headers: { "x-auth-token": "test" },
+    body: JSON.stringify({ snapshot: "a".repeat(64) }),
+  }));
+  expect(response.status).toBe(400);
+});

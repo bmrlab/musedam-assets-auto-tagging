@@ -83,11 +83,13 @@ async function fetchTagTree(team: { id: number; slug: string }) {
 export async function inspectTagConflicts(team: { id: number; slug: string }) {
   const { nodes } = await fetchTagTree(team);
   const remote = new Map<string, string[]>();
+  const remoteSorts = new Map<string, number>();
   const remoteParents = new Map<string, string | null>();
   function visit(tree: SyncNode[], parent: string[], parentSlug: string | null) {
     for (const node of tree) {
       const path = [...parent, node.name];
       remote.set(node.slug, path);
+      remoteSorts.set(node.slug, node.sort);
       remoteParents.set(node.slug, parentSlug);
       visit(node.children, path, node.slug);
     }
@@ -108,12 +110,23 @@ export async function inspectTagConflicts(team: { id: number; slug: string }) {
         level: true,
         deletedAt: true,
         createdAt: true,
+        sort: true,
       },
     }),
   ]);
   const byId = new Map(tags.map((tag) => [tag.id, tag]));
   const active = tags.filter((tag) => !tag.deletedAt);
   const activeSlugs = new Map(active.map((tag) => [tag.slug, tag.id]));
+  const byLocalId = new Map(active.map(tag => [tag.id, tag.slug]));
+  const mismatches = active.flatMap(tag => {
+    if (!tag.slug || !remote.has(tag.slug)) return [];
+    const path = remote.get(tag.slug)!;
+    const parent = tag.parentId === null ? null : byLocalId.get(tag.parentId);
+    const structure = path.at(-1) !== tag.name || path.length !== tag.level ||
+      parent !== remoteParents.get(tag.slug);
+    const sort = tag.sort !== remoteSorts.get(tag.slug);
+    return structure || sort ? [{ id: tag.id, structure, sort, remoteSort: remoteSorts.get(tag.slug) }] : [];
+  });
   const conflicts = tags
     .filter((tag) => tag.deletedAt && tag.slug && remote.has(tag.slug))
     .map((tag) => {
@@ -134,7 +147,9 @@ export async function inspectTagConflicts(team: { id: number; slug: string }) {
         ...tag,
         path,
         sameAncestors: sameAncestors && parentId === null && expectedParent === null,
-        remotePath: remote.get(tag.slug!),
+        remotePath: remote.get(tag.slug!)!,
+        remoteParentSlug: remoteParents.get(tag.slug!) ?? null,
+        remoteSort: remoteSorts.get(tag.slug!)!,
         activeId: activeSlugs.get(tag.slug) ?? null,
       };
     });
@@ -144,6 +159,7 @@ export async function inspectTagConflicts(team: { id: number; slug: string }) {
     pendingSince: pending?.updatedAt ?? null,
     remoteCount: remote.size,
     activeCount: active.length,
+    mismatches,
     conflicts,
     localOnly: active.filter((tag) => !tag.slug || !remote.has(tag.slug)).map((tag) => tag.id),
     remoteOnly: [...remote.keys()].filter((slug) => !activeSlugs.has(slug)),
