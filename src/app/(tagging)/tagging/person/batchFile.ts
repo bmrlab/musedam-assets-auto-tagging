@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getS3PublicObjectUrl } from "@/lib/s3";
+import { resolvePersonImageUrl } from "@/lib/person/person-image-url";
 import { getLocalizedBatchColumns } from "../batchColumnTranslations";
 import {
   buildBatchTemplateRows,
@@ -16,30 +16,49 @@ export type PersonBatchFileFormat = BatchFileFormat;
 
 export type ParsedPersonBatchRow = {
   rowNumber: number;
+  externalId: string;
   name: string;
   personTypeName: string;
   tagPaths: string;
   imageUrls: string;
-  notes: string;
   enabled: string;
+  notes: string;
 };
 
 export type PersonBatchColumnKey =
+  | "externalId"
   | "name"
   | "personTypeName"
   | "tagPaths"
   | "imageUrls"
-  | "notes"
-  | "enabled";
+  | "enabled"
+  | "notes";
 
-/** Canonical English headers for fallback and backwards-compatible import parsing. */
 export const PERSON_BATCH_ENGLISH_HEADERS: Record<PersonBatchColumnKey, string> = {
+  externalId: "External ID",
   name: "Person Name",
   personTypeName: "Identity / Role",
   tagPaths: "Linked Tags",
-  imageUrls: "Face Photo Download URL",
-  notes: "Notes",
+  imageUrls: "Face Photos",
   enabled: "Enabled Status",
+  notes: "Notes",
+};
+
+const EXTRA_COLUMN_ALIASES: Record<PersonBatchColumnKey, string[]> = {
+  externalId: ["External ID", "外部编号", "外部ID", "学号", "工号", "Student ID"],
+  name: ["Person Name", "人物姓名", "人物名称", "姓名"],
+  personTypeName: ["Identity / Role", "身份/角色", "身份类型", "人物分组", "分组"],
+  tagPaths: ["Linked Tags", "关联标签", "标签路径"],
+  imageUrls: [
+    "Face Photos",
+    "参考照片",
+    "Face Photo Download URL",
+    "Image Download URL",
+    "图片下载 URL",
+    "人脸照片",
+  ],
+  enabled: ["Enabled Status", "启用状态", "状态"],
+  notes: ["Notes", "备注", "备注信息"],
 };
 
 export const PERSON_BATCH_ENABLED_VALUES = {
@@ -48,35 +67,40 @@ export const PERSON_BATCH_ENABLED_VALUES = {
 } as const;
 
 const PERSON_BATCH_COLUMN_ORDER: PersonBatchColumnKey[] = [
+  "externalId",
   "name",
   "personTypeName",
   "tagPaths",
   "imageUrls",
-  "notes",
   "enabled",
+  "notes",
 ];
 
 const REQUIRED_PERSON_BATCH_COLUMNS: PersonBatchColumnKey[] = [
   "name",
   "personTypeName",
   "tagPaths",
-  "imageUrls",
 ];
 
 export function getPersonBatchColumns() {
   return PERSON_BATCH_COLUMN_ORDER.map((key) => ({
     key,
     header: PERSON_BATCH_ENGLISH_HEADERS[key],
-    aliases: [PERSON_BATCH_ENGLISH_HEADERS[key]],
+    aliases: Array.from(new Set([PERSON_BATCH_ENGLISH_HEADERS[key], ...EXTRA_COLUMN_ALIASES[key]])),
   })) satisfies BatchColumnDefinition<PersonBatchColumnKey>[];
 }
 
-export function getLocalizedPersonBatchColumns() {
-  return getLocalizedBatchColumns({
+export async function getLocalizedPersonBatchColumns() {
+  const localized = await getLocalizedBatchColumns({
     namespace: "PersonLibrary",
     columnKeys: PERSON_BATCH_COLUMN_ORDER,
     fallbackHeaders: PERSON_BATCH_ENGLISH_HEADERS,
   });
+
+  return localized.map((column) => ({
+    ...column,
+    aliases: Array.from(new Set([...column.aliases, ...EXTRA_COLUMN_ALIASES[column.key]])),
+  }));
 }
 
 export function buildPersonBatchExportRows({
@@ -89,12 +113,13 @@ export function buildPersonBatchExportRows({
   return [
     getBatchHeaders(columns),
     ...persons.map((person) => [
+      person.externalId ?? "",
       person.name,
       person.personTypeName,
       person.tags.map((tag) => tag.tagPath.join(" > ")).join("; "),
-      person.images.map((image) => getS3PublicObjectUrl(image.objectKey)).join("; "),
-      person.notes,
+      person.images.map((image) => resolvePersonImageUrl(image.objectKey)).join("; "),
       person.enabled ? PERSON_BATCH_ENABLED_VALUES.enabled : PERSON_BATCH_ENABLED_VALUES.disabled,
+      person.notes,
     ]),
   ];
 }

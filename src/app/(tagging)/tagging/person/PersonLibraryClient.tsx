@@ -34,15 +34,18 @@ import {
   Check,
   CheckCircle2,
   Clock3,
+  FolderTree,
   LoaderCircle,
+  Lock,
   MoreHorizontal,
+  ShieldCheck,
   X,
   XCircle,
 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { MAX_PREVIEW_IMAGE_NUM } from "../brand/BrandLibraryClient";
 import {
@@ -69,16 +72,24 @@ import {
   deleteAssetPersonsAction,
   fetchPersonsPageAction,
   pollPersonsAction,
-  retryAssetPersonProcessingAction,
+  refreshPersonLibraryMetadataAction,
   retryAllFailedAssetPersonProcessingAction,
+  retryAssetPersonProcessingAction,
   setAssetPersonEnabledAction,
   setAssetPersonsEnabledAction,
 } from "./actions";
 import PersonBatchImportExportDialog from "./PersonBatchImportExportDialog";
 import PersonDialog from "./PersonDialog";
 import PersonImageHoverCard from "./PersonImageHoverCard";
+import PersonSubGalleryRulesDialog from "./PersonSubGalleryRulesDialog";
+import PersonTypePermissionsDialog from "./PersonTypePermissionsDialog";
 import SignedPersonImage from "./SignedPersonImage";
-import { PersonBatchImportResult, PersonItem, PersonLibraryInitialData } from "./types";
+import {
+  PersonBatchImportResult,
+  PersonItem,
+  PersonLibraryInitialData,
+  PersonTypeVisibilityScope,
+} from "./types";
 
 type TranslationFunction = (key: string, values?: Record<string, string | number>) => string;
 
@@ -117,7 +128,6 @@ function parseProcessingError(error: string): ParsedProcessingError {
       }
     }
   } catch {
-    // Older records store only the bare processing error code.
   }
 
   return { code: error };
@@ -218,6 +228,7 @@ export default function PersonLibraryClient({
   const isChineseLocale = locale === "zh-CN" || locale === "zh-TW";
   const [personTypes, setPersonTypes] = useState(initialData.personTypes);
   const [tags, setTags] = useState(initialData.tags);
+  const [isAdmin, setIsAdmin] = useState(initialData.isAdmin);
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [typeFilter, setTypeFilter] = useState("all");
@@ -237,6 +248,8 @@ export default function PersonLibraryClient({
   const [batchEnableOpen, setBatchEnableOpen] = useState(false);
   const [batchDisableOpen, setBatchDisableOpen] = useState(false);
   const [batchImportExportOpen, setBatchImportExportOpen] = useState(false);
+  const [permissionsDialogOpen, setPermissionsDialogOpen] = useState(false);
+  const [subGalleryDialogOpen, setSubGalleryDialogOpen] = useState(false);
   const [pendingPersonIds, setPendingPersonIds] = useState<string[]>([]);
   const [isPending, startTransition] = useTransition();
   const { scrolledX, onScroll: onTableScroll } = useHorizontalScrolled();
@@ -264,17 +277,27 @@ export default function PersonLibraryClient({
     }
   }, [personTypes, typeFilter]);
 
+  const canManageAnyGroup = useMemo(
+    () => isAdmin || personTypes.some((type) => type.canManage),
+    [isAdmin, personTypes],
+  );
+
+  const personTypeById = useMemo(
+    () => new Map(personTypes.map((type) => [type.id, type])),
+    [personTypes],
+  );
+
   const safeCurrentPage = Math.min(currentPage, totalPages);
   const currentPagePersons = persons;
-  const currentPageIds = currentPagePersons.map((person) => person.id);
-  const selectedOnPage = currentPageIds.filter((id) => selectedIds.includes(id));
+  const manageablePageIds = currentPagePersons
+    .filter((person) => person.canManage)
+    .map((person) => person.id);
+  const selectedOnPage = manageablePageIds.filter((id) => selectedIds.includes(id));
   const allSelectedOnPage =
-    currentPageIds.length > 0 && selectedOnPage.length === currentPageIds.length;
+    manageablePageIds.length > 0 && selectedOnPage.length === manageablePageIds.length;
   const someSelectedOnPage = selectedOnPage.length > 0 && !allSelectedOnPage;
   const hasSelection = selectedIds.length > 0;
 
-  // 依赖待处理 id 集合而不是整个列表：轮询结果每次都会生成新数组，
-  // 若依赖列表本身，effect 会在每次响应后立刻重跑并再次请求，变成无间隔的连续轮询。
   const pendingIdsKey = useMemo(
     () =>
       persons
@@ -355,7 +378,6 @@ export default function PersonLibraryClient({
   }
 
   function handleDialogSaved(person: PersonItem) {
-    // 新建的条目按当前排序不一定落在当前页，回到第一页重新取；编辑则原地更新后刷新当前页。
     if (dialogMode === "create") {
       reloadListFirstPage();
     } else {
@@ -374,6 +396,28 @@ export default function PersonLibraryClient({
     if (result.tagTree) {
       setTags(result.tagTree);
     }
+  }
+
+  const handleAsyncImportCompleted = useCallback(() => {
+    reloadListFirstPage();
+    void refreshPersonLibraryMetadataAction().then((result) => {
+      if (!result.success) return;
+      setPersonTypes(result.data.personTypes);
+      setTags(result.data.tags);
+      setIsAdmin(result.data.isAdmin);
+    });
+  }, [reloadListFirstPage]);
+
+  function handlePermissionsUpdated(
+    typeId: string,
+    visibilityScope: PersonTypeVisibilityScope,
+    permissionCount: number,
+  ) {
+    setPersonTypes((current) =>
+      current.map((type) =>
+        type.id === typeId ? { ...type, visibilityScope, permissionCount } : type,
+      ),
+    );
   }
 
   function handleOpenCreate() {
@@ -495,17 +539,16 @@ export default function PersonLibraryClient({
   }
 
   function handleTypeDeleted() {
-    // 刷新列表以同步类型的使用情况（usedTypeIds）。
     reloadList();
   }
 
   function handleSelectAllOnPage(checked: boolean) {
     if (checked) {
-      setSelectedIds((current) => Array.from(new Set([...current, ...currentPageIds])));
+      setSelectedIds((current) => Array.from(new Set([...current, ...manageablePageIds])));
       return;
     }
 
-    setSelectedIds((current) => current.filter((id) => !currentPageIds.includes(id)));
+    setSelectedIds((current) => current.filter((id) => !manageablePageIds.includes(id)));
   }
 
   function handleBatchSetEnabled(enabled: boolean) {
@@ -621,7 +664,6 @@ export default function PersonLibraryClient({
 
   return (
     <>
-      {/* data-fill-viewport：页面占满可视高度，只有列表区域滚动、分页栏始终可见（见 tagging/layout.tsx） */}
       <div data-fill-viewport className="flex min-h-0 flex-1 flex-col">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div>
@@ -629,9 +671,32 @@ export default function PersonLibraryClient({
             <p className="mt-1 text-sm leading-5 text-basic-5">{t("description")}</p>
           </div>
 
-          <div className="flex w-full flex-col gap-3 sm:flex-row xl:w-auto">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:flex-row xl:w-auto">
             <FeatureThresholdSetting type="person" />
-            <div className="relative w-[260px]">
+
+            {canManageAnyGroup ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-8 gap-1.5 rounded-[6px] border border-basic-4 bg-background px-3 py-1 text-[13px] font-normal text-basic-8"
+                onClick={() => setPermissionsDialogOpen(true)}
+              >
+                <ShieldCheck className="size-3.5 text-basic-6" />
+                {t("permissions.triggerButton")}
+              </Button>
+            ) : null}
+
+            <Button
+              type="button"
+              variant="outline"
+              className="h-8 gap-1.5 rounded-[6px] border border-basic-4 bg-background px-3 py-1 text-[13px] font-normal text-basic-8"
+              onClick={() => setSubGalleryDialogOpen(true)}
+            >
+              <FolderTree className="size-3.5 text-basic-6" />
+              {t("subGallery.triggerButton")}
+            </Button>
+
+            <div className="relative w-[240px]">
               <Image
                 src="/Icon/Search.svg"
                 alt=""
@@ -640,7 +705,7 @@ export default function PersonLibraryClient({
                 className="pointer-events-none absolute top-1/2 left-[10px] -translate-y-1/2"
               />
               <Input
-                className="h-8 w-[260px] rounded-[6px] border border-basic-4 bg-background px-[10px] py-1 pl-[32px] text-[14px] leading-[22px] font-normal text-basic-8 placeholder:text-[14px] placeholder:leading-[22px] placeholder:font-normal placeholder:text-basic-5/80"
+                className="h-8 w-[240px] rounded-[6px] border border-basic-4 bg-background px-[10px] py-1 pl-[32px] text-[14px] leading-[22px] font-normal text-basic-8 placeholder:text-[14px] placeholder:leading-[22px] placeholder:font-normal placeholder:text-basic-5/80"
                 placeholder={t("searchPlaceholder")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
@@ -679,6 +744,7 @@ export default function PersonLibraryClient({
             <Button
               type="button"
               variant="default"
+              disabled={!canManageAnyGroup}
               className="h-8 gap-1 rounded-[6px] px-3 py-1 text-[14px] leading-[22px] font-normal"
               onClick={handleOpenCreate}
             >
@@ -785,7 +851,15 @@ export default function PersonLibraryClient({
                       <SelectItem value="all">{t("allTypes")}</SelectItem>
                       {personTypes.map((type) => (
                         <SelectItem key={type.id} value={String(type.id)}>
-                          {type.name}
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>{type.name}</span>
+                            {type.visibilityScope === "restricted" ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-[4px] border border-primary-3 bg-primary-1 px-1 py-0 text-[10px] text-primary-6">
+                                <Lock className="size-2.5" />
+                                {t("permissions.restrictedBadge")}
+                              </span>
+                            ) : null}
+                          </span>
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -876,6 +950,7 @@ export default function PersonLibraryClient({
                                   className="size-4 border-basic-4"
                                   checked={allSelectedOnPage}
                                   indeterminate={someSelectedOnPage}
+                                  disabled={manageablePageIds.length === 0}
                                   onCheckedChange={(checked) =>
                                     handleSelectAllOnPage(Boolean(checked))
                                   }
@@ -884,13 +959,14 @@ export default function PersonLibraryClient({
                             </th>
                             <th
                               className={cn(
-                                "w-[300px] px-3 py-0",
+                                "w-[280px] px-3 py-0",
                                 stickyNameHeaderClassName(scrolledX),
                               )}
                             >
                               {t("columnPersonName")}
                             </th>
-                            <th className="w-[120px] px-3 py-0">{t("columnPersonType")}</th>
+                            <th className="w-[150px] px-3 py-0">{t("columnExternalId")}</th>
+                            <th className="w-[140px] px-3 py-0">{t("columnPersonType")}</th>
                             <th className="w-[220px] px-4 py-0">{t("columnPersonImages")}</th>
                             <th className={linkedTagsColumnHeaderClassName}>
                               {t("columnLinkedTags")}
@@ -909,6 +985,9 @@ export default function PersonLibraryClient({
                             const failedReason =
                               getProcessingErrorMessage(ip.processingError) ?? t("unknownError");
                             const subtitle = ip.notes.trim();
+                            const groupInfo = ip.personTypeId
+                              ? personTypeById.get(ip.personTypeId)
+                              : null;
 
                             return (
                               <tr key={ip.id} className="h-[58px] border-b last:border-b-0">
@@ -921,6 +1000,7 @@ export default function PersonLibraryClient({
                                   <div className="flex h-[58px] w-full items-center justify-center">
                                     <Checkbox
                                       className="border-basic-4"
+                                      disabled={!ip.canManage}
                                       checked={selectedIds.includes(ip.id)}
                                       onCheckedChange={(checked) => {
                                         if (checked) {
@@ -940,8 +1020,8 @@ export default function PersonLibraryClient({
                                 <td
                                   className={cn(
                                     subtitle
-                                      ? "h-[58px] max-w-[300px] px-3 pt-3 pb-2 align-top"
-                                      : "h-[58px] max-w-[300px] px-3 py-0 align-middle",
+                                      ? "h-[58px] max-w-[280px] px-3 pt-3 pb-2 align-top"
+                                      : "h-[58px] max-w-[280px] px-3 py-0 align-middle",
                                     stickyNameCellClassName(scrolledX),
                                   )}
                                 >
@@ -989,8 +1069,29 @@ export default function PersonLibraryClient({
                                     </div>
                                   </div>
                                 </td>
+                                <td className="h-[58px] max-w-[160px] px-3 py-0 align-middle">
+                                  {ip.externalId ? (
+                                    <span className="inline-block max-w-[140px] truncate rounded-[4px] border border-basic-3 bg-basic-1 px-1.5 py-0.5 font-mono text-xs text-basic-7">
+                                      {ip.externalId}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[14px] text-basic-5">-</span>
+                                  )}
+                                </td>
                                 <td className="h-[58px] px-3 py-0 align-middle text-[14px] text-basic-8">
-                                  {ip.personTypeName}
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span>{ip.personTypeName}</span>
+                                    {groupInfo?.visibilityScope === "restricted" ? (
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Lock className="size-3 shrink-0 text-primary-6" />
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top">
+                                          {t("permissions.restrictedBadge")}
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    ) : null}
+                                  </span>
                                 </td>
                                 <td className="h-[58px] px-4 py-0 align-middle">
                                   <PersonImagesCell person={ip} t={t} />
@@ -1035,7 +1136,7 @@ export default function PersonLibraryClient({
                                         {statusMeta.label}
                                       </span>
                                     )}
-                                    {ip.status === "failed" ? (
+                                    {ip.status === "failed" && ip.canManage ? (
                                       <FeatureRetryActions
                                         retryLabel={t("retry")}
                                         retryAllLabel={t("retryAll")}
@@ -1052,7 +1153,7 @@ export default function PersonLibraryClient({
                                     onCheckedChange={(checked) =>
                                       checked ? handleToggleEnabled(ip, true) : setDisableTarget(ip)
                                     }
-                                    disabled={pending}
+                                    disabled={pending || !ip.canManage}
                                     className="h-4 w-7 [&_[data-slot=switch-thumb]]:size-3 [&_[data-slot=switch-thumb]]:data-[state=checked]:translate-x-[calc(100%+2px)] [&_[data-slot=switch-thumb]]:data-[state=unchecked]:translate-x-[2px]"
                                   />
                                 </td>
@@ -1060,39 +1161,45 @@ export default function PersonLibraryClient({
                                   {formatDate(ip.createdAt, locale)}
                                 </td>
                                 <td className="h-[58px] px-4 py-0 align-middle text-right">
-                                  <DropdownMenu>
-                                    <DropdownMenuTrigger asChild>
-                                      <Button variant="ghost" size="icon" disabled={pending}>
-                                        <MoreHorizontal className="size-4 text-basic-5" />
-                                      </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent
-                                      align="end"
-                                      className="w-[120px] rounded-[6px] border border-basic-3 p-1"
-                                    >
-                                      <DropdownMenuItem
-                                        onClick={() => handleOpenEdit(ip)}
-                                        className="gap-2 px-[10px] py-[5px] text-[14px] font-normal leading-[22px] text-basic-8"
+                                  {ip.canManage ? (
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <Button variant="ghost" size="icon" disabled={pending}>
+                                          <MoreHorizontal className="size-4 text-basic-5" />
+                                        </Button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent
+                                        align="end"
+                                        className="w-[120px] rounded-[6px] border border-basic-3 p-1"
                                       >
-                                        <span
-                                          aria-hidden="true"
-                                          className="block h-[14px] w-[14px] shrink-0 bg-current [mask-image:url('/Icon/Edit.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain]"
-                                        />
-                                        {t("edit")}
-                                      </DropdownMenuItem>
-                                      <div className="my-1 h-px bg-basic-3" />
-                                      <DropdownMenuItem
-                                        onClick={() => setDeleteTarget(ip)}
-                                        className="gap-2 px-[10px] py-[5px] text-[14px] font-normal leading-[22px] text-danger-6 focus:text-danger-6"
-                                      >
-                                        <span
-                                          aria-hidden="true"
-                                          className="block h-[14px] w-[14px] shrink-0 bg-current [mask-image:url('/Icon/Delete.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:100%_100%]"
-                                        />
-                                        {t("delete")}
-                                      </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
+                                        <DropdownMenuItem
+                                          onClick={() => handleOpenEdit(ip)}
+                                          className="gap-2 px-[10px] py-[5px] text-[14px] leading-[22px] font-normal text-basic-8"
+                                        >
+                                          <span
+                                            aria-hidden="true"
+                                            className="block h-[14px] w-[14px] shrink-0 bg-current [mask-image:url('/Icon/Edit.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain]"
+                                          />
+                                          {t("edit")}
+                                        </DropdownMenuItem>
+                                        <div className="my-1 h-px bg-basic-3" />
+                                        <DropdownMenuItem
+                                          onClick={() => setDeleteTarget(ip)}
+                                          className="gap-2 px-[10px] py-[5px] text-[14px] leading-[22px] font-normal text-danger-6 focus:text-danger-6"
+                                        >
+                                          <span
+                                            aria-hidden="true"
+                                            className="block h-[14px] w-[14px] shrink-0 bg-current [mask-image:url('/Icon/Delete.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:100%_100%]"
+                                          />
+                                          {t("delete")}
+                                        </DropdownMenuItem>
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  ) : (
+                                    <span className="text-xs text-basic-5">
+                                      {t("permissions.viewOnlyLabel")}
+                                    </span>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -1111,7 +1218,7 @@ export default function PersonLibraryClient({
                           }
                         }}
                         placeholder={tReview("pageInputPlaceholder")}
-                        className={`h-8 ${isChineseLocale ? "w-[180px]" : "w-[300px]"} rounded-[6px] border border-basic-4 px-3 py-[5px] gap-1`}
+                        className={`h-8 ${isChineseLocale ? "w-[180px]" : "w-[300px]"} gap-1 rounded-[6px] border border-basic-4 px-3 py-[5px]`}
                       />
 
                       <div className="flex items-center gap-3 self-end">
@@ -1150,6 +1257,7 @@ export default function PersonLibraryClient({
         personTypes={personTypes}
         usedPersonTypeIds={usedPersonTypeIds}
         tags={tags}
+        isAdmin={isAdmin}
         onOpenChange={(nextOpen) => {
           setDialogOpen(nextOpen);
           if (!nextOpen) {
@@ -1166,6 +1274,22 @@ export default function PersonLibraryClient({
         open={batchImportExportOpen}
         onOpenChange={setBatchImportExportOpen}
         onImported={handleBatchImported}
+        onAsyncImportCompleted={handleAsyncImportCompleted}
+      />
+
+      <PersonTypePermissionsDialog
+        open={permissionsDialogOpen}
+        onOpenChange={setPermissionsDialogOpen}
+        personTypes={personTypes}
+        initialTypeId={typeFilter !== "all" ? typeFilter : null}
+        isAdmin={isAdmin}
+        onUpdated={handlePermissionsUpdated}
+      />
+
+      <PersonSubGalleryRulesDialog
+        open={subGalleryDialogOpen}
+        onOpenChange={setSubGalleryDialogOpen}
+        personTypes={personTypes}
       />
 
       <AlertDialog
@@ -1257,7 +1381,7 @@ export default function PersonLibraryClient({
           <AlertDialogFooter>
             <AlertDialogCancel>{t("confirmDialog.cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="dialogDanger" onClick={handleBatchDisableSelected}>
-              {t("confirmDialog.confirmDisable")}
+              {t("batchDialog.confirmDisable")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

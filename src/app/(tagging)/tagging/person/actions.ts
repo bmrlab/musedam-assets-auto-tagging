@@ -11,10 +11,33 @@ import {
   PersonDetectionBox,
 } from "@/lib/person/person-classification";
 import {
-  assertSingleFaceReferenceImage,
+  isPersonPrivateS3ReadEnabled,
+  resolvePersonImageUrlWithExpiry,
+} from "@/lib/person/person-image-url";
+import {
+  assertCanManagePersonType,
+  getPersonTypeAccessForUser,
+  getPersonTypePermissions,
+  PersonTypeAccessMap,
+  PersonTypePermissionError,
+  PersonTypePermissionInput,
+  PersonTypeVisibilityScope,
+  savePersonTypePermissions,
+} from "@/lib/person/person-permissions";
+import {
   markAssetPersonVectorsPending,
   processAssetPersonReferenceVectors,
 } from "@/lib/person/person-processing";
+import {
+  getPersonFolderSubGalleryRules,
+  PersonFolderSubGalleryRule,
+  savePersonFolderSubGalleryRules,
+} from "@/lib/person/person-sub-gallery";
+import {
+  findPersonByExternalId,
+  PersonUpsertMode,
+  upsertPerson,
+} from "@/lib/person/person-upsert";
 import {
   deletePersonVectorPointsByPerson,
   setPersonVectorPayloadByPerson,
@@ -22,7 +45,6 @@ import {
 import {
   buildAssetPersonObjectKey,
   getBrowserS3ObjectUploadUrl,
-  getCachedBrowserS3ObjectUrl,
   getCachedSignedS3ObjectUrl,
   isTeamS3ObjectKey,
   uploadS3Object,
@@ -45,13 +67,17 @@ import {
   buildParentInclude,
   MAX_TAG_LEVEL,
 } from "@/lib/tagging/tag-level";
-import { schedulePushFeatureToMuseDAM } from "@/musedam/push-feature-to-musedam";
+import {
+  deleteFeatureFromMuseDAM,
+  schedulePushFeatureToMuseDAM,
+} from "@/musedam/push-feature-to-musedam";
 import {
   AssetPerson,
   AssetPersonImage,
   AssetPersonTag,
   AssetPersonType,
   AssetTag,
+  Prisma,
 } from "@/prisma/client/index";
 import prisma from "@/prisma/prisma";
 import { getLocale, getTranslations } from "next-intl/server";
@@ -87,6 +113,7 @@ import {
   PersonBatchImportResult,
   PersonClassificationResult,
   PersonClassificationUploadResult,
+  PersonFolderSubGalleryRuleItem,
   PersonImageItem,
   PersonItem,
   PersonLibraryInitialData,
@@ -94,9 +121,23 @@ import {
   PersonTagItem,
   PersonTagTreeNode,
   PersonTypeItem,
+  PersonTypePermissionItem,
 } from "./types";
 
 type TranslationFunction = (key: string, values?: Record<string, string | number>) => string;
+
+type AssetPersonTypeWithCount = AssetPersonType & {
+  _count?: {
+    permissions: number;
+  };
+};
+
+type AssetTagWithParents = AssetTag & { parent?: AssetTagWithParents | null };
+
+type AssetPersonRecord = AssetPerson & {
+  images: AssetPersonImage[];
+  tags: AssetPersonTag[];
+};
 
 function getPersonBatchFileErrors(t: TranslationFunction): BatchFileErrorMessages {
   return {
@@ -113,6 +154,7 @@ async function getPersonValidationMessages() {
   return {
     nameRequired: t("validation.nameRequired"),
     nameTooLong: t("validation.nameTooLong"),
+    externalIdTooLong: t("validation.externalIdTooLong"),
     tagsRequired: t("validation.tagsRequired"),
     typeNameRequired: t("personType.typeNameRequired"),
     typeNameTooLong: t("personType.typeNameTooLong"),
@@ -123,6 +165,12 @@ async function getCreateOrUpdatePersonSchema() {
   const messages = await getPersonValidationMessages();
   return z.object({
     id: z.string().uuid().optional(),
+    externalId: z
+      .string()
+      .trim()
+      .max(128, messages.externalIdTooLong)
+      .optional()
+      .transform((value) => (value && value.length > 0 ? value : null)),
     name: z.string().trim().min(1, messages.nameRequired).max(255, messages.nameTooLong),
     personTypeId: z.string().uuid(),
     tagIds: z.array(z.number().int().positive()).min(1, messages.tagsRequired).max(100),
@@ -147,14 +195,6 @@ async function getPersonTypeNameSchema() {
   const messages = await getPersonValidationMessages();
   return z.string().trim().min(1, messages.typeNameRequired).max(100, messages.typeNameTooLong);
 }
-
-// 祖先链深度由 buildParentInclude() 决定（MAX_TAG_LEVEL - 1 层），buildTagPath 沿链向上拼路径
-type AssetTagWithParents = AssetTag & { parent?: AssetTagWithParents | null };
-
-type AssetPersonRecord = AssetPerson & {
-  images: AssetPersonImage[];
-  tags: AssetPersonTag[];
-};
 
 function parseJsonField<T>(value: FormDataEntryValue | null, fallback: T): T {
   if (typeof value !== "string" || !value.trim()) {
@@ -221,17 +261,23 @@ function buildTagPath(tag: AssetTagWithParents) {
   return path;
 }
 
-function normalizePersonType(type: AssetPersonType): PersonTypeItem {
+function normalizePersonType(
+  type: AssetPersonTypeWithCount,
+  access?: PersonTypeAccessMap,
+): PersonTypeItem {
   return {
     id: type.id,
     name: type.name,
     sort: type.sort,
+    visibilityScope: type.visibilityScope === "restricted" ? "restricted" : "all",
+    permissionCount: type._count?.permissions ?? 0,
+    canManage: access ? access.canManageType(type.id) : true,
   };
 }
 
 function normalizePersonImage(image: AssetPersonImage): PersonImageItem {
-  const { signedUrl, signedUrlExpiresAt } = getCachedBrowserS3ObjectUrl({
-    objectKey: image.objectKey,
+  const { signedUrl, signedUrlExpiresAt } = resolvePersonImageUrlWithExpiry(image.objectKey, {
+    forBrowser: true,
   });
 
   return {
@@ -239,7 +285,7 @@ function normalizePersonImage(image: AssetPersonImage): PersonImageItem {
     objectKey: image.objectKey,
     signedUrl,
     signedUrlExpiresAt,
-    ...getReferenceThumbnailUrl(image.objectKey),
+    ...(isPersonPrivateS3ReadEnabled() ? {} : getReferenceThumbnailUrl(image.objectKey)),
     mimeType: image.mimeType,
     size: image.size,
     sort: image.sort,
@@ -254,10 +300,14 @@ function normalizePersonTag(tag: AssetPersonTag): PersonTagItem {
   };
 }
 
-function normalizePerson(person: AssetPersonRecord): PersonItem {
+function normalizePerson(
+  person: AssetPersonRecord,
+  access?: PersonTypeAccessMap,
+): PersonItem {
   return {
     id: person.id,
     slug: person.slug,
+    externalId: person.externalId ?? null,
     name: person.name,
     personTypeId: person.personTypeId,
     personTypeName: person.personTypeName,
@@ -268,6 +318,7 @@ function normalizePerson(person: AssetPersonRecord): PersonItem {
     notes: person.notes,
     createdAt: person.createdAt,
     updatedAt: person.updatedAt,
+    canManage: access ? access.canManageType(person.personTypeId) : true,
     images: person.images
       .slice()
       .sort((a, b) => a.sort - b.sort || a.id.localeCompare(b.id))
@@ -289,13 +340,29 @@ function normalizePersonTagTreeNode(tag: AssetTagTreeNode): PersonTagTreeNode {
   };
 }
 
-async function fetchActivePersonTypes(teamId: number) {
+async function fetchActivePersonTypes(teamId: number): Promise<AssetPersonTypeWithCount[]> {
   return prisma.assetPersonType.findMany({
     where: {
       teamId,
     },
+    include: {
+      _count: {
+        select: {
+          permissions: true,
+        },
+      },
+    },
     orderBy: [{ sort: "asc" }, { id: "asc" }],
   });
+}
+
+function filterVisiblePersonTypes(
+  types: AssetPersonTypeWithCount[],
+  access: PersonTypeAccessMap,
+): PersonTypeItem[] {
+  return types
+    .filter((type) => access.canViewType(type.id))
+    .map((type) => normalizePersonType(type, access));
 }
 
 function getDefaultPersonTypeNames(locale: string): string[] {
@@ -331,6 +398,13 @@ async function ensureDefaultPersonTypes(teamId: number, locale: string) {
 function getPersonBatchTranslator(t: TranslationFunction) {
   return (key: string, values?: Record<string, string | number>) =>
     t(`batchImportExport.${key}`, values);
+}
+
+function isUniqueConstraintError(error: unknown) {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002"
+  );
 }
 
 async function buildTagPathLookup(teamId: number) {
@@ -439,14 +513,21 @@ async function ensureImportedPersonType({
   teamId,
   name,
   personTypeCache,
+  access,
+  libraryT,
 }: {
   teamId: number;
   name: string;
   personTypeCache: Map<string, AssetPersonType>;
+  access: PersonTypeAccessMap;
+  libraryT: TranslationFunction;
 }) {
   const cacheKey = name.toLowerCase();
   const cached = personTypeCache.get(cacheKey);
   if (cached) {
+    if (!access.canManageType(cached.id)) {
+      throw new Error(libraryT("permissions.forbiddenGroup", { group: cached.name }));
+    }
     return cached;
   }
 
@@ -459,7 +540,14 @@ async function ensureImportedPersonType({
 
   if (existingType) {
     personTypeCache.set(cacheKey, existingType);
+    if (!access.canManageType(existingType.id)) {
+      throw new Error(libraryT("permissions.forbiddenGroup", { group: existingType.name }));
+    }
     return existingType;
+  }
+
+  if (!access.isAdmin && access.roleCode !== "content") {
+    throw new Error(libraryT("permissions.forbiddenCreateGroup", { group: name }));
   }
 
   const lastType = await prisma.assetPersonType.findFirst({
@@ -492,10 +580,15 @@ async function fetchPersonTags(teamId: number) {
   return (tags as AssetTagTreeNode[]).map((tag) => normalizePersonTagTreeNode(tag));
 }
 
-async function fetchPersons(teamId: number) {
+async function fetchPersons(teamId: number, access: PersonTypeAccessMap) {
+  if (!access.canViewAll && access.viewableTypeIds.length === 0) {
+    return [];
+  }
+
   const persons = await prisma.assetPerson.findMany({
     where: {
       teamId,
+      ...(!access.canViewAll ? { personTypeId: { in: access.viewableTypeIds } } : {}),
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     include: {
@@ -509,7 +602,7 @@ async function fetchPersons(teamId: number) {
     },
   });
 
-  return persons.map((ip) => normalizePerson(ip));
+  return persons.map((ip) => normalizePerson(ip, access));
 }
 
 async function resolvePersonType(teamId: number, personTypeId: string) {
@@ -617,7 +710,6 @@ function getImageExtensionFromUrlOrContentType({
       return match[0].toLowerCase();
     }
   } catch {
-    // ignore invalid URL and fall back to content type
   }
 
   if (contentType.includes("image/png")) return ".png";
@@ -667,7 +759,6 @@ async function uploadAssetLibraryImages({
       objectKey,
     });
 
-    // Extract filename from URL if name not provided
     let assetName = asset.name;
     if (!assetName) {
       try {
@@ -786,35 +877,6 @@ async function validateUploadedPersonImageObjectKeys({
   }
 }
 
-async function validateSingleFaceReferenceImages(images: UploadedPersonImage[]) {
-  for (const image of images) {
-    try {
-      await assertSingleFaceReferenceImage({
-        objectKey: image.objectKey,
-        identifier: image.name || image.objectKey,
-      });
-    } catch (error) {
-      const personError = error as Error & {
-        identifier?: string;
-        actualFaceCount?: number;
-        personProcessingErrorCode?: string;
-      };
-      if (personError.personProcessingErrorCode === "face_count_not_one") {
-        const enhancedError = new Error(personError.message) as Error & {
-          identifier?: string;
-          actualFaceCount?: number;
-          personProcessingErrorCode?: string;
-        };
-        enhancedError.identifier = personError.identifier;
-        enhancedError.actualFaceCount = personError.actualFaceCount;
-        enhancedError.personProcessingErrorCode = personError.personProcessingErrorCode;
-        throw enhancedError;
-      }
-      throw error;
-    }
-  }
-}
-
 function getReferenceValidationErrorMessage(error: unknown, t: unknown) {
   if (!(error instanceof Error)) {
     return null;
@@ -850,6 +912,8 @@ async function importPersonBatchRow({
   tagLookup,
   personTypeCache,
   existingNames,
+  access,
+  updateMode,
   libraryT,
   t,
 }: {
@@ -858,13 +922,20 @@ async function importPersonBatchRow({
   tagLookup: Map<string, { assetTagId: number; tagPath: string[] }>;
   personTypeCache: Map<string, AssetPersonType>;
   existingNames: Set<string>;
+  access: PersonTypeAccessMap;
+  updateMode: PersonUpsertMode;
   libraryT: TranslationFunction;
   t: TranslationFunction;
-}) {
+}): Promise<{ action: "created" | "updated"; person: PersonItem }> {
+  const externalId = row.externalId.trim() || null;
   const baseName = row.name.trim();
   const personTypeName = row.personTypeName.trim();
   const notes = row.notes.trim();
   const imageUrls = splitBatchValues(row.imageUrls);
+
+  if (externalId && externalId.length > 128) {
+    throw new Error(libraryT("validation.externalIdTooLong"));
+  }
 
   if (!baseName) {
     throw new Error(t("importErrors.nameRequired", { nameColumn: t("columns.name") }));
@@ -886,7 +957,19 @@ async function importPersonBatchRow({
     throw new Error(t("importErrors.notesTooLong", { notesColumn: t("columns.notes") }));
   }
 
-  if (imageUrls.length === 0) {
+  const existingByExternalId = externalId
+    ? await findPersonByExternalId(team.id, externalId)
+    : null;
+
+  if (existingByExternalId && !access.canManageType(existingByExternalId.personTypeId)) {
+    throw new Error(
+      libraryT("permissions.forbiddenGroup", {
+        group: existingByExternalId.personTypeName || existingByExternalId.personTypeId || "",
+      }),
+    );
+  }
+
+  if (!existingByExternalId && imageUrls.length === 0) {
     throw new Error(
       t("importErrors.imageUrlsRequired", { imageUrlColumn: t("columns.imageUrls") }),
     );
@@ -911,6 +994,15 @@ async function importPersonBatchRow({
         disabled: disabledLabel,
       }),
   });
+
+  const personType = await ensureImportedPersonType({
+    teamId: team.id,
+    name: personTypeName,
+    personTypeCache,
+    access,
+    libraryT,
+  });
+
   const uploadedImages = [];
   let totalUploadBytes = 0;
 
@@ -928,59 +1020,30 @@ async function importPersonBatchRow({
     uploadedImages.push(uploadedImage);
   }
 
-  await validateSingleFaceReferenceImages(uploadedImages);
+  const personName = existingByExternalId
+    ? baseName
+    : getUniqueImportedPersonName(baseName, existingNames, t);
 
-  const personType = await ensureImportedPersonType({
-    teamId: team.id,
-    name: personTypeName,
-    personTypeCache,
-  });
-  const personName = getUniqueImportedPersonName(baseName, existingNames, t);
-
-  const createdPerson = await prisma.assetPerson.create({
-    data: {
-      teamId: team.id,
-      name: personName,
-      personTypeId: personType.id,
-      personTypeName: personType.name,
-      notes,
-      status: "pending",
-      processingError: null,
-      enabled,
-      images: {
-        create: uploadedImages.map((image, index) => ({
-          objectKey: image.objectKey,
-          mimeType: image.mimeType,
-          size: image.size,
-          sort: index + 1,
-        })),
-      },
-      tags: {
-        create: selectedTags.map((tag) => ({
-          assetTagId: tag.assetTagId,
-          tagPath: tag.tagPath,
-          sort: tag.sort,
-        })),
-      },
-    },
-  });
-
-  existingNames.add(personName);
-
-  const person = await loadPerson(team.id, createdPerson.id);
-  scheduleAssetPersonProcessing(team.id, createdPerson.id);
-  schedulePushFeatureToMuseDAM({
+  const upsertResult = await upsertPerson({
     team,
-    featureType: "person",
-    identifierId: person.id,
-    identifierName: person.name,
-    identifierTypeId: personType.id,
-    identifierTypeName: personType.name,
-    firstImageObjectKey: person.images[0]?.objectKey,
-    internalAssetTagIds: selectedTags.map((tag) => tag.assetTagId),
+    externalId,
+    personId: existingByExternalId?.id,
+    name: personName,
+    personTypeId: personType.id,
+    personTypeName: personType.name,
+    tags: selectedTags,
+    enabled,
+    notes,
+    images: uploadedImages,
+    updateMode,
   });
 
-  return normalizePerson(person);
+  existingNames.add(upsertResult.person.name);
+
+  return {
+    action: upsertResult.action,
+    person: normalizePerson(upsertResult.person, access),
+  };
 }
 
 function extractSubmittedImages(formData: FormData) {
@@ -1000,6 +1063,7 @@ async function parseCreateOrUpdateInput(formData: FormData) {
       }
       return idValue;
     })(),
+    externalId: typeof formData.get("externalId") === "string" ? formData.get("externalId") : "",
     name: formData.get("name"),
     personTypeId: formData.get("personTypeId"),
     tagIds: parseJsonField<number[]>(formData.get("tagIds"), []),
@@ -1038,9 +1102,10 @@ export async function prepareAssetLibraryPersonImagesAction(
             assets: [{ downloadUrl: asset.downloadUrl, name: asset.name }],
             teamId,
           });
-          const { signedUrl, signedUrlExpiresAt } = getCachedBrowserS3ObjectUrl({
-            objectKey: uploaded.objectKey,
-          });
+          const { signedUrl, signedUrlExpiresAt } = resolvePersonImageUrlWithExpiry(
+            uploaded.objectKey,
+            { forBrowser: true },
+          );
 
           return {
             name: uploaded.name,
@@ -1109,8 +1174,8 @@ export async function preparePersonImageUploadAction(input: {
           objectKey,
           contentType,
         });
-      const { signedUrl, signedUrlExpiresAt } = getCachedBrowserS3ObjectUrl({
-        objectKey,
+      const { signedUrl, signedUrlExpiresAt } = resolvePersonImageUrlWithExpiry(objectKey, {
+        forBrowser: true,
         expiresInSeconds: 60 * 60,
       });
 
@@ -1165,7 +1230,11 @@ async function loadPerson(teamId: number, personId: string) {
   return person;
 }
 
-async function loadPersonsByIds(teamId: number, personIds: string[]) {
+async function loadPersonsByIds(
+  teamId: number,
+  personIds: string[],
+  access: PersonTypeAccessMap,
+) {
   if (personIds.length === 0) {
     return [];
   }
@@ -1176,6 +1245,7 @@ async function loadPersonsByIds(teamId: number, personIds: string[]) {
       id: {
         in: personIds,
       },
+      ...(!access.canViewAll ? { personTypeId: { in: access.viewableTypeIds } } : {}),
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     include: {
@@ -1189,7 +1259,7 @@ async function loadPersonsByIds(teamId: number, personIds: string[]) {
     },
   });
 
-  return persons.map((ip) => normalizePerson(ip));
+  return persons.map((ip) => normalizePerson(ip, access));
 }
 
 function scheduleAssetPersonProcessing(teamId: number, personId: string) {
@@ -1230,31 +1300,37 @@ export async function refreshAssetPersonImageSignedUrlAction(imageId: string): P
     signedUrlExpiresAt: number;
   }>
 > {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     try {
       const t = await getTranslations("Tagging.PersonLibrary");
+      const access = await getPersonTypeAccessForUser({ team, user });
       const image = await prisma.assetPersonImage.findFirst({
         where: {
           id: imageId,
           assetPerson: {
-            teamId,
+            teamId: team.id,
           },
         },
         select: {
           id: true,
           objectKey: true,
+          assetPerson: {
+            select: {
+              personTypeId: true,
+            },
+          },
         },
       });
 
-      if (!image) {
+      if (!image || !access.canViewType(image.assetPerson.personTypeId)) {
         return {
           success: false,
           message: t("uploadErrors.imageLoadFailed"),
         };
       }
 
-      const { signedUrl, signedUrlExpiresAt } = getCachedBrowserS3ObjectUrl({
-        objectKey: image.objectKey,
+      const { signedUrl, signedUrlExpiresAt } = resolvePersonImageUrlWithExpiry(image.objectKey, {
+        forBrowser: true,
       });
 
       return {
@@ -1279,9 +1355,41 @@ export async function refreshAssetPersonImageSignedUrlAction(imageId: string): P
 async function queryPersonsPage(
   teamId: number,
   query: LibraryListQuery,
+  access: PersonTypeAccessMap,
 ): Promise<LibraryListPage<PersonItem>> {
   const { where, typeId, orderBy, skip, take } = buildLibraryListArgs(query);
-  const pageWhere = { teamId, ...where, ...(typeId ? { personTypeId: typeId } : {}) };
+
+  if (!access.canViewAll && access.viewableTypeIds.length === 0) {
+    return { items: [], total: 0, usedTypeIds: [] };
+  }
+
+  if (typeId && !access.canViewType(typeId)) {
+    return { items: [], total: 0, usedTypeIds: [] };
+  }
+
+  const { name: _ignoredSearchName, ...nonSearchWhere } = where;
+  const searchWhere = query.search
+    ? {
+        OR: [
+          { name: { contains: query.search, mode: "insensitive" as const } },
+          { externalId: { contains: query.search, mode: "insensitive" as const } },
+        ],
+      }
+    : {};
+
+  const typeScopeWhere = typeId
+    ? { personTypeId: typeId }
+    : !access.canViewAll
+      ? { personTypeId: { in: access.viewableTypeIds } }
+      : {};
+
+  const pageWhere = {
+    teamId,
+    ...nonSearchWhere,
+    ...searchWhere,
+    ...typeScopeWhere,
+  };
+
   const [rows, total, usedTypes] = await Promise.all([
     prisma.assetPerson.findMany({
       where: pageWhere,
@@ -1299,42 +1407,48 @@ async function queryPersonsPage(
       },
     }),
     prisma.assetPerson.count({ where: pageWhere }),
-    // 类型是否被使用要看整个库，而不是当前页。
     prisma.assetPerson.findMany({
-      where: { teamId, personTypeId: { not: null } },
+      where: {
+        teamId,
+        personTypeId: !access.canViewAll
+          ? { in: access.viewableTypeIds }
+          : { not: null },
+      },
       distinct: ["personTypeId"],
       select: { personTypeId: true },
     }),
   ]);
 
   return {
-    items: rows.map((person) => normalizePerson(person)),
+    items: rows.map((person) => normalizePerson(person, access)),
     total,
     usedTypeIds: usedTypes
       .map((row) => row.personTypeId)
-      .filter((typeId): typeId is string => Boolean(typeId)),
+      .filter((usedTypeId): usedTypeId is string => Boolean(usedTypeId)),
   };
 }
 
-/** 列表页首屏：第一页 + 类型 + 标签树。 */
 export async function fetchPersonLibraryInitialData(): Promise<
   ServerActionResult<PersonLibraryInitialData>
 > {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     try {
       const locale = await getLocale();
+      await ensureDefaultPersonTypes(team.id, locale);
+      const access = await getPersonTypeAccessForUser({ team, user });
       const [list, types, tags] = await Promise.all([
-        queryPersonsPage(teamId, DEFAULT_LIBRARY_LIST_QUERY),
-        ensureDefaultPersonTypes(teamId, locale),
-        fetchPersonTags(teamId),
+        queryPersonsPage(team.id, DEFAULT_LIBRARY_LIST_QUERY, access),
+        fetchActivePersonTypes(team.id),
+        fetchPersonTags(team.id),
       ]);
 
       return {
         success: true,
         data: {
           list,
-          personTypes: types.map(normalizePersonType),
+          personTypes: filterVisiblePersonTypes(types, access),
           tags,
+          isAdmin: access.isAdmin,
         },
       };
     } catch (error) {
@@ -1348,14 +1462,48 @@ export async function fetchPersonLibraryInitialData(): Promise<
   });
 }
 
+export async function refreshPersonLibraryMetadataAction(): Promise<
+  ServerActionResult<{
+    personTypes: PersonTypeItem[];
+    tags: PersonTagTreeNode[];
+    isAdmin: boolean;
+  }>
+> {
+  return withAuth(async ({ team, user }) => {
+    try {
+      const access = await getPersonTypeAccessForUser({ team, user });
+      const [types, tags] = await Promise.all([
+        fetchActivePersonTypes(team.id),
+        fetchPersonTags(team.id),
+      ]);
+      return {
+        success: true,
+        data: {
+          personTypes: filterVisiblePersonTypes(types, access),
+          tags,
+          isAdmin: access.isAdmin,
+        },
+      };
+    } catch (error) {
+      console.error("Failed to refresh person library metadata:", error);
+      const t = await getTranslations("Tagging.PersonLibrary");
+      return {
+        success: false,
+        message: t("createFailed"),
+      };
+    }
+  });
+}
+
 export async function fetchPersonsPageAction(
   query: Partial<LibraryListQuery>,
 ): Promise<ServerActionResult<LibraryListPage<PersonItem>>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     try {
+      const access = await getPersonTypeAccessForUser({ team, user });
       return {
         success: true,
-        data: await queryPersonsPage(teamId, normalizeLibraryListQuery(query)),
+        data: await queryPersonsPage(team.id, normalizeLibraryListQuery(query), access),
       };
     } catch (error) {
       console.error("Failed to fetch persons page:", error);
@@ -1371,21 +1519,24 @@ export async function fetchPersonsPageAction(
 export async function fetchPersonLibraryPageData(): Promise<
   ServerActionResult<PersonLibraryPageData>
 > {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     try {
       const locale = await getLocale();
+      await ensureDefaultPersonTypes(team.id, locale);
+      const access = await getPersonTypeAccessForUser({ team, user });
       const [persons, personTypes, tags] = await Promise.all([
-        fetchPersons(teamId),
-        ensureDefaultPersonTypes(teamId, locale),
-        fetchPersonTags(teamId),
+        fetchPersons(team.id, access),
+        fetchActivePersonTypes(team.id),
+        fetchPersonTags(team.id),
       ]);
 
       return {
         success: true,
         data: {
           persons,
-          personTypes: personTypes.map(normalizePersonType),
+          personTypes: filterVisiblePersonTypes(personTypes, access),
           tags,
+          isAdmin: access.isAdmin,
         },
       };
     } catch (error) {
@@ -1402,12 +1553,13 @@ export async function fetchPersonLibraryPageData(): Promise<
 export async function exportPersonsAction(
   format: BatchFileFormat,
 ): Promise<ServerActionResult<PersonBatchFileResult>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const tBatch = (await getTranslations("Tagging.BatchImportExport")) as TranslationFunction;
 
     try {
       const parsedFormat = z.enum(["csv", "xlsx"]).parse(format);
-      const persons = await fetchPersons(teamId);
+      const access = await getPersonTypeAccessForUser({ team, user });
+      const persons = await fetchPersons(team.id, access);
       const rows = buildPersonBatchExportRows({
         persons,
         columns: await getLocalizedPersonBatchColumns(),
@@ -1470,7 +1622,7 @@ export async function downloadPersonImportTemplateAction(
 export async function importPersonsAction(
   formData: FormData,
 ): Promise<ServerActionResult<PersonBatchImportResult>> {
-  return withAuth(async ({ team }) => {
+  return withAuth(async ({ team, user }) => {
     const libraryT = (await getTranslations("Tagging.PersonLibrary")) as TranslationFunction;
     const t = getPersonBatchTranslator(libraryT);
     const tBatch = (await getTranslations("Tagging.BatchImportExport")) as TranslationFunction;
@@ -1489,6 +1641,9 @@ export async function importPersonsAction(
 
       const shouldCreateMissingTags = formData.get("createMissingTags") === "true";
       const shouldImportExistingTagsOnly = formData.get("importExistingTagsOnly") === "true";
+      const rawUpdateMode = formData.get("updateMode");
+      const updateMode: PersonUpsertMode = rawUpdateMode === "append" ? "append" : "replace";
+      const access = await getPersonTypeAccessForUser({ team, user });
 
       const buffer = Buffer.from(await file.arrayBuffer());
       const tableRows = parseBatchFile({
@@ -1512,7 +1667,7 @@ export async function importPersonsAction(
           success: true,
           data: {
             createdPersons: [],
-            personTypes: personTypes.map(normalizePersonType),
+            personTypes: filterVisiblePersonTypes(personTypes, access),
             successCount: 0,
             failedCount: parsedRows.errors.length,
             skippedCount: 0,
@@ -1548,7 +1703,7 @@ export async function importPersonsAction(
           success: true,
           data: {
             createdPersons: [],
-            personTypes: activePersonTypes.map(normalizePersonType),
+            personTypes: filterVisiblePersonTypes(activePersonTypes, access),
             missingTagPaths,
             successCount: 0,
             failedCount: 0,
@@ -1561,41 +1716,52 @@ export async function importPersonsAction(
       if (missingTagPaths.length > 0 && shouldCreateMissingTags) {
         await createMissingBatchImportTagTrees({
           teamId: team.id,
+          team,
           tagPaths: missingTagPaths,
         });
         tagLookup = await buildTagPathLookup(team.id);
       }
 
       const existingNames = new Set(existingPersons.map((person) => person.name));
-      const personTypeCache = new Map(
+      const personTypeCache = new Map<string, AssetPersonType>(
         activePersonTypes.map((personType) => [personType.name.toLowerCase(), personType] as const),
       );
-      const createdPersons: PersonItem[] = [];
+      const upsertedPersons: PersonItem[] = [];
+      let createdCount = 0;
+      let updatedCount = 0;
       const failures: PersonBatchImportFailure[] = [];
 
       for (const row of parsedRows.records) {
         try {
-          const person = await importPersonBatchRow({
+          const result = await importPersonBatchRow({
             team,
             row,
             tagLookup,
             personTypeCache,
             existingNames,
+            access,
+            updateMode,
             libraryT,
             t,
           });
-          createdPersons.push(person);
+          upsertedPersons.push(result.person);
+          if (result.action === "updated") {
+            updatedCount += 1;
+          } else {
+            createdCount += 1;
+          }
         } catch (error) {
           failures.push({
             rowNumber: row.rowNumber,
             name: row.name.trim() || null,
             message:
-              getReferenceValidationErrorMessage(error, t) ??
+              getReferenceValidationErrorMessage(error, libraryT) ??
               (error instanceof Error ? error.message : tBatch("rowImportFailed")),
           });
         }
       }
 
+      const nextAccess = await getPersonTypeAccessForUser({ team, user });
       const [nextPersonTypes, tagTree] = await Promise.all([
         fetchActivePersonTypes(team.id),
         shouldCreateMissingTags ? fetchPersonTags(team.id) : Promise.resolve(undefined),
@@ -1604,10 +1770,12 @@ export async function importPersonsAction(
       return {
         success: true,
         data: {
-          createdPersons,
-          personTypes: nextPersonTypes.map(normalizePersonType),
+          createdPersons: upsertedPersons,
+          personTypes: filterVisiblePersonTypes(nextPersonTypes, nextAccess),
           tagTree,
-          successCount: createdPersons.length,
+          createdCount,
+          updatedCount,
+          successCount: upsertedPersons.length,
           failedCount: failures.length,
           skippedCount: 0,
           failures,
@@ -1660,10 +1828,13 @@ export async function preparePersonClassificationAction(input: {
         objectKey: metadata.objectKey,
         expiresInSeconds: 60 * 60,
       });
-      const { signedUrl, signedUrlExpiresAt } = getCachedBrowserS3ObjectUrl({
-        objectKey: metadata.objectKey,
-        expiresInSeconds: 60 * 60,
-      });
+      const { signedUrl, signedUrlExpiresAt } = resolvePersonImageUrlWithExpiry(
+        metadata.objectKey,
+        {
+          forBrowser: true,
+          expiresInSeconds: 60 * 60,
+        },
+      );
       const imageInput = await fetchRemotePersonImageInput(
         detectionImageUrl,
         "person classification",
@@ -1735,10 +1906,26 @@ export async function classifyPersonImageAction(input: {
 export async function createAssetPersonAction(
   formData: FormData,
 ): Promise<ServerActionResult<{ person: PersonItem }>> {
-  return withAuth(async ({ team }) => {
+  return withAuth(async ({ team, user }) => {
+    const t = await getTranslations("Tagging.PersonLibrary");
     try {
-      const t = await getTranslations("Tagging.PersonLibrary");
       const input = await parseCreateOrUpdateInput(formData);
+      const access = await assertCanManagePersonType({
+        team,
+        user,
+        personTypeId: input.personTypeId,
+      });
+
+      if (input.externalId) {
+        const duplicated = await findPersonByExternalId(team.id, input.externalId);
+        if (duplicated) {
+          return {
+            success: false,
+            message: t("validation.externalIdDuplicated"),
+          };
+        }
+      }
+
       const files = extractSubmittedImages(formData);
       const assetLibraryDownloadUrls = Array.from(new Set(input.assetLibraryDownloadUrls));
       const assetLibraryUploadedImages = input.assetLibraryUploadedImages;
@@ -1779,6 +1966,7 @@ export async function createAssetPersonAction(
       const createdPerson = await prisma.assetPerson.create({
         data: {
           teamId: team.id,
+          externalId: input.externalId,
           name: input.name,
           personTypeId: personType.id,
           personTypeName: personType.name,
@@ -1824,12 +2012,23 @@ export async function createAssetPersonAction(
       return {
         success: true,
         data: {
-          person: normalizePerson(person),
+          person: normalizePerson(person, access),
         },
       };
     } catch (error) {
       console.error("Failed to create asset Person:", error);
-      const t = await getTranslations("Tagging.PersonLibrary");
+      if (error instanceof PersonTypePermissionError) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
+      if (isUniqueConstraintError(error)) {
+        return {
+          success: false,
+          message: t("validation.externalIdDuplicated"),
+        };
+      }
       return {
         success: false,
         message:
@@ -1843,7 +2042,7 @@ export async function createAssetPersonAction(
 export async function updateAssetPersonAction(
   formData: FormData,
 ): Promise<ServerActionResult<{ person: PersonItem }>> {
-  return withAuth(async ({ team }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     try {
       const input = await parseCreateOrUpdateInput(formData);
@@ -1871,6 +2070,27 @@ export async function updateAssetPersonAction(
           success: false,
           message: t("processingErrors.personNotFound"),
         };
+      }
+
+      await assertCanManagePersonType({
+        team,
+        user,
+        personTypeId: person.personTypeId,
+      });
+      const access = await assertCanManagePersonType({
+        team,
+        user,
+        personTypeId: input.personTypeId,
+      });
+
+      if (input.externalId && input.externalId !== person.externalId) {
+        const duplicated = await findPersonByExternalId(team.id, input.externalId);
+        if (duplicated && duplicated.id !== person.id) {
+          return {
+            success: false,
+            message: t("validation.externalIdDuplicated"),
+          };
+        }
       }
 
       const files = extractSubmittedImages(formData);
@@ -1931,6 +2151,7 @@ export async function updateAssetPersonAction(
             id: person.id,
           },
           data: {
+            externalId: input.externalId,
             name: input.name,
             personTypeId: personType.id,
             personTypeName: personType.name,
@@ -2003,6 +2224,7 @@ export async function updateAssetPersonAction(
         assetPersonId: person.id,
         payload: {
           enabled: person.enabled,
+          personTypeId: personType.id,
           status: "processing",
         },
       }).catch((error) => {
@@ -2025,11 +2247,23 @@ export async function updateAssetPersonAction(
       return {
         success: true,
         data: {
-          person: normalizePerson(updatedPerson),
+          person: normalizePerson(updatedPerson, access),
         },
       };
     } catch (error) {
       console.error("Failed to update asset Person:", error);
+      if (error instanceof PersonTypePermissionError) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
+      if (isUniqueConstraintError(error)) {
+        return {
+          success: false,
+          message: t("validation.externalIdDuplicated"),
+        };
+      }
       return {
         success: false,
         message:
@@ -2044,13 +2278,13 @@ export async function setAssetPersonEnabledAction(
   personId: string,
   enabled: boolean,
 ): Promise<ServerActionResult<{ person: PersonItem }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
+    const t = await getTranslations("Tagging.PersonLibrary");
     try {
-      const t = await getTranslations("Tagging.PersonLibrary");
       const person = await prisma.assetPerson.findFirst({
         where: {
           id: personId,
-          teamId,
+          teamId: team.id,
         },
       });
 
@@ -2060,6 +2294,12 @@ export async function setAssetPersonEnabledAction(
           message: t("processingErrors.personNotFound"),
         };
       }
+
+      const access = await assertCanManagePersonType({
+        team,
+        user,
+        personTypeId: person.personTypeId,
+      });
 
       await prisma.assetPerson.update({
         where: {
@@ -2071,7 +2311,7 @@ export async function setAssetPersonEnabledAction(
       });
 
       await setPersonVectorPayloadByPerson({
-        teamId,
+        teamId: team.id,
         assetPersonId: personId,
         payload: {
           enabled,
@@ -2080,17 +2320,22 @@ export async function setAssetPersonEnabledAction(
         console.warn("Failed to sync Person enabled payload to pgvector:", error);
       });
 
-      const updatedPerson = await loadPerson(teamId, personId);
+      const updatedPerson = await loadPerson(team.id, personId);
 
       return {
         success: true,
         data: {
-          person: normalizePerson(updatedPerson),
+          person: normalizePerson(updatedPerson, access),
         },
       };
     } catch (error) {
       console.error("Failed to toggle asset Person enabled:", error);
-      const t = await getTranslations("Tagging.PersonLibrary");
+      if (error instanceof PersonTypePermissionError) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
       return {
         success: false,
         message: t("toggleEnabledFailed"),
@@ -2102,13 +2347,13 @@ export async function setAssetPersonEnabledAction(
 export async function deleteAssetPersonAction(
   personId: string,
 ): Promise<ServerActionResult<{ personId: string }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
+    const t = await getTranslations("Tagging.PersonLibrary");
     try {
-      const t = await getTranslations("Tagging.PersonLibrary");
       const person = await prisma.assetPerson.findFirst({
         where: {
           id: personId,
-          teamId,
+          teamId: team.id,
         },
       });
 
@@ -2119,6 +2364,12 @@ export async function deleteAssetPersonAction(
         };
       }
 
+      await assertCanManagePersonType({
+        team,
+        user,
+        personTypeId: person.personTypeId,
+      });
+
       await prisma.assetPerson.delete({
         where: {
           id: personId,
@@ -2126,9 +2377,11 @@ export async function deleteAssetPersonAction(
       });
 
       await deletePersonVectorPointsByPerson({
-        teamId,
+        teamId: team.id,
         assetPersonId: personId,
       }).catch(() => undefined);
+
+      void deleteFeatureFromMuseDAM(team, personId);
 
       return {
         success: true,
@@ -2138,7 +2391,12 @@ export async function deleteAssetPersonAction(
       };
     } catch (error) {
       console.error("Failed to delete asset Person:", error);
-      const t = await getTranslations("Tagging.PersonLibrary");
+      if (error instanceof PersonTypePermissionError) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
       return {
         success: false,
         message: t("deleteFailed"),
@@ -2147,21 +2405,25 @@ export async function deleteAssetPersonAction(
   });
 }
 
-// 批量操作：一次请求完成，避免客户端逐条调用 Server Action（串行排队）。
-// 副作用与单条版本一致：只处理本团队的条目，并同步 pgvector 的 payload / 删除向量点。
 const BATCH_PERSONS_MAX = 500;
 const BATCH_VECTOR_SYNC_CONCURRENCY = 5;
 const BATCH_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function resolveOwnedPersons(teamId: number, ids: string[]) {
+async function resolveManageableOwnedPersons(
+  teamId: number,
+  ids: string[],
+  access: PersonTypeAccessMap,
+) {
   const uniqueIds = Array.from(new Set(ids)).filter(
     (id) => typeof id === "string" && BATCH_ID_PATTERN.test(id),
   );
   const owned = await prisma.assetPerson.findMany({
     where: { teamId, id: { in: uniqueIds } },
-    select: { id: true },
+    select: { id: true, personTypeId: true },
   });
-  const ownedIds = owned.map(({ id }) => id);
+  const ownedIds = owned
+    .filter((item) => access.canManageType(item.personTypeId))
+    .map(({ id }) => id);
   const ownedIdSet = new Set(ownedIds);
   return {
     ownedIds,
@@ -2173,16 +2435,17 @@ export async function setAssetPersonsEnabledAction(
   ids: string[],
   enabled: boolean,
 ): Promise<ServerActionResult<{ persons: PersonItem[]; failedIds: string[] }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     if (!Array.isArray(ids) || ids.length > BATCH_PERSONS_MAX) {
       return { success: false, message: t("toggleEnabledFailed") };
     }
     try {
-      const { ownedIds, failedIds } = await resolveOwnedPersons(teamId, ids);
+      const access = await getPersonTypeAccessForUser({ team, user });
+      const { ownedIds, failedIds } = await resolveManageableOwnedPersons(team.id, ids, access);
       if (ownedIds.length > 0) {
         await prisma.assetPerson.updateMany({
-          where: { teamId, id: { in: ownedIds } },
+          where: { teamId: team.id, id: { in: ownedIds } },
           data: { enabled },
         });
 
@@ -2191,7 +2454,7 @@ export async function setAssetPersonsEnabledAction(
           ownedIds.map((id) =>
             limit(() =>
               setPersonVectorPayloadByPerson({
-                teamId,
+                teamId: team.id,
                 assetPersonId: id,
                 payload: { enabled },
               }).catch((error) => {
@@ -2205,7 +2468,7 @@ export async function setAssetPersonsEnabledAction(
       return {
         success: true,
         data: {
-          persons: await loadPersonsByIds(teamId, ownedIds),
+          persons: await loadPersonsByIds(team.id, ownedIds, access),
           failedIds,
         },
       };
@@ -2219,27 +2482,29 @@ export async function setAssetPersonsEnabledAction(
 export async function deleteAssetPersonsAction(
   ids: string[],
 ): Promise<ServerActionResult<{ deletedIds: string[]; failedIds: string[] }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     if (!Array.isArray(ids) || ids.length > BATCH_PERSONS_MAX) {
       return { success: false, message: t("deleteFailed") };
     }
     try {
-      const { ownedIds, failedIds } = await resolveOwnedPersons(teamId, ids);
+      const access = await getPersonTypeAccessForUser({ team, user });
+      const { ownedIds, failedIds } = await resolveManageableOwnedPersons(team.id, ids, access);
       if (ownedIds.length > 0) {
         await prisma.assetPerson.deleteMany({
-          where: { teamId, id: { in: ownedIds } },
+          where: { teamId: team.id, id: { in: ownedIds } },
         });
 
         const limit = pLimit(BATCH_VECTOR_SYNC_CONCURRENCY);
         await Promise.all(
           ownedIds.map((id) =>
-            limit(() =>
-              deletePersonVectorPointsByPerson({
-                teamId,
+            limit(async () => {
+              await deletePersonVectorPointsByPerson({
+                teamId: team.id,
                 assetPersonId: id,
-              }).catch(() => undefined),
-            ),
+              }).catch(() => undefined);
+              void deleteFeatureFromMuseDAM(team, id);
+            }),
           ),
         );
       }
@@ -2261,24 +2526,28 @@ export async function deleteAssetPersonsAction(
 export async function retryAllFailedAssetPersonProcessingAction(): Promise<
   ServerActionResult<{ retriedCount: number }>
 > {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     try {
+      const access = await getPersonTypeAccessForUser({ team, user });
       const failedItems = await prisma.assetPerson.findMany({
-        where: { teamId, status: "failed" },
+        where: {
+          teamId: team.id,
+          status: "failed",
+          ...(!access.canManageAll ? { personTypeId: { in: access.manageableTypeIds } } : {}),
+        },
         select: { id: true, enabled: true },
       });
       const limit = pLimit(BATCH_VECTOR_SYNC_CONCURRENCY);
-      // Settle every retry so one failed reset does not prevent the others.
       const results = await Promise.allSettled(
         failedItems.map((item) =>
           limit(async () => {
             await markAssetPersonVectorsPending({
-              teamId,
+              teamId: team.id,
               personId: item.id,
               enabled: item.enabled,
             });
-            scheduleAssetPersonProcessing(teamId, item.id);
+            scheduleAssetPersonProcessing(team.id, item.id);
           }),
         ),
       );
@@ -2298,13 +2567,13 @@ export async function retryAllFailedAssetPersonProcessingAction(): Promise<
 export async function retryAssetPersonProcessingAction(
   personId: string,
 ): Promise<ServerActionResult<{ person: PersonItem }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     try {
       const person = await prisma.assetPerson.findFirst({
         where: {
           id: personId,
-          teamId,
+          teamId: team.id,
         },
       });
 
@@ -2315,6 +2584,12 @@ export async function retryAssetPersonProcessingAction(
         };
       }
 
+      const access = await assertCanManagePersonType({
+        team,
+        user,
+        personTypeId: person.personTypeId,
+      });
+
       if (person.status !== "failed") {
         return {
           success: false,
@@ -2323,22 +2598,28 @@ export async function retryAssetPersonProcessingAction(
       }
 
       await markAssetPersonVectorsPending({
-        teamId,
+        teamId: team.id,
         personId,
         enabled: person.enabled,
       });
 
-      const updatedPerson = await loadPerson(teamId, personId);
-      scheduleAssetPersonProcessing(teamId, personId);
+      const updatedPerson = await loadPerson(team.id, personId);
+      scheduleAssetPersonProcessing(team.id, personId);
 
       return {
         success: true,
         data: {
-          person: normalizePerson(updatedPerson),
+          person: normalizePerson(updatedPerson, access),
         },
       };
     } catch (error) {
       console.error("Failed to retry asset Person processing:", error);
+      if (error instanceof PersonTypePermissionError) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
       return {
         success: false,
         message: error instanceof Error ? error.message : t("retryFailed"),
@@ -2350,13 +2631,14 @@ export async function retryAssetPersonProcessingAction(
 export async function pollPersonsAction(
   personIds: string[],
 ): Promise<ServerActionResult<{ persons: PersonItem[] }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     try {
+      const access = await getPersonTypeAccessForUser({ team, user });
       const uniqueIds = Array.from(new Set(personIds)).filter(
         (id) => typeof id === "string" && id.length > 0,
       );
-      const persons = await loadPersonsByIds(teamId, uniqueIds);
+      const persons = await loadPersonsByIds(team.id, uniqueIds, access);
 
       return {
         success: true,
@@ -2377,15 +2659,23 @@ export async function pollPersonsAction(
 export async function createAssetPersonTypeAction(
   name: string,
 ): Promise<ServerActionResult<{ personType: PersonTypeItem }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     try {
+      const access = await getPersonTypeAccessForUser({ team, user });
+      if (!access.isAdmin && access.roleCode !== "content") {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
+
       const personTypeNameSchema = await getPersonTypeNameSchema();
       const parsedName = personTypeNameSchema.parse(name);
 
       const existingType = await prisma.assetPersonType.findFirst({
         where: {
-          teamId,
+          teamId: team.id,
           name: parsedName,
         },
       });
@@ -2399,14 +2689,14 @@ export async function createAssetPersonTypeAction(
 
       const lastType = await prisma.assetPersonType.findFirst({
         where: {
-          teamId,
+          teamId: team.id,
         },
         orderBy: [{ sort: "desc" }, { id: "desc" }],
       });
 
       const personType = await prisma.assetPersonType.create({
         data: {
-          teamId,
+          teamId: team.id,
           name: parsedName,
           sort: (lastType?.sort ?? 0) + 1,
         },
@@ -2432,16 +2722,29 @@ export async function updateAssetPersonTypeAction(
   personTypeId: string,
   name: string,
 ): Promise<ServerActionResult<{ personType: PersonTypeItem }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     try {
+      const access = await assertCanManagePersonType({
+        team,
+        user,
+        personTypeId,
+      });
+
       const personTypeNameSchema = await getPersonTypeNameSchema();
       const parsedName = personTypeNameSchema.parse(name);
 
       const personType = await prisma.assetPersonType.findFirst({
         where: {
           id: personTypeId,
-          teamId,
+          teamId: team.id,
+        },
+        include: {
+          _count: {
+            select: {
+              permissions: true,
+            },
+          },
         },
       });
 
@@ -2454,7 +2757,7 @@ export async function updateAssetPersonTypeAction(
 
       const duplicatedType = await prisma.assetPersonType.findFirst({
         where: {
-          teamId,
+          teamId: team.id,
           name: parsedName,
           id: {
             not: personTypeId,
@@ -2477,11 +2780,18 @@ export async function updateAssetPersonTypeAction(
           data: {
             name: parsedName,
           },
+          include: {
+            _count: {
+              select: {
+                permissions: true,
+              },
+            },
+          },
         });
 
         await tx.assetPerson.updateMany({
           where: {
-            teamId,
+            teamId: team.id,
             personTypeId,
           },
           data: {
@@ -2495,11 +2805,17 @@ export async function updateAssetPersonTypeAction(
       return {
         success: true,
         data: {
-          personType: normalizePersonType(updatedType),
+          personType: normalizePersonType(updatedType, access),
         },
       };
     } catch (error) {
       console.error("Failed to update asset Person type:", error);
+      if (error instanceof PersonTypePermissionError) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
       return {
         success: false,
         message: error instanceof Error ? error.message : t("personType.updated"),
@@ -2511,13 +2827,19 @@ export async function updateAssetPersonTypeAction(
 export async function softDeleteAssetPersonTypeAction(
   personTypeId: string,
 ): Promise<ServerActionResult<{ personTypeId: string }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     try {
+      await assertCanManagePersonType({
+        team,
+        user,
+        personTypeId,
+      });
+
       const personType = await prisma.assetPersonType.findFirst({
         where: {
           id: personTypeId,
-          teamId,
+          teamId: team.id,
         },
       });
 
@@ -2525,6 +2847,19 @@ export async function softDeleteAssetPersonTypeAction(
         return {
           success: false,
           message: t("personType.deleted"),
+        };
+      }
+
+      const inUseCount = await prisma.assetPerson.count({
+        where: {
+          teamId: team.id,
+          personTypeId,
+        },
+      });
+      if (inUseCount > 0) {
+        return {
+          success: false,
+          message: t("personType.inUse"),
         };
       }
 
@@ -2537,7 +2872,7 @@ export async function softDeleteAssetPersonTypeAction(
 
         const remainingTypes = await tx.assetPersonType.findMany({
           where: {
-            teamId,
+            teamId: team.id,
           },
           select: {
             id: true,
@@ -2567,6 +2902,12 @@ export async function softDeleteAssetPersonTypeAction(
       };
     } catch (error) {
       console.error("Failed to delete asset Person type:", error);
+      if (error instanceof PersonTypePermissionError) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
       return {
         success: false,
         message: t("personType.deleted"),
@@ -2578,14 +2919,22 @@ export async function softDeleteAssetPersonTypeAction(
 export async function reorderAssetPersonTypesAction(
   orderedIds: string[],
 ): Promise<ServerActionResult<{ orderedIds: string[] }>> {
-  return withAuth(async ({ team: { id: teamId } }) => {
+  return withAuth(async ({ team, user }) => {
     const t = await getTranslations("Tagging.PersonLibrary");
     try {
+      const access = await getPersonTypeAccessForUser({ team, user });
+      if (!access.isAdmin) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
+
       const uniqueOrderedIds = Array.from(new Set(orderedIds));
 
       const activeTypes = await prisma.assetPersonType.findMany({
         where: {
-          teamId,
+          teamId: team.id,
         },
         select: {
           id: true,
@@ -2629,6 +2978,199 @@ export async function reorderAssetPersonTypesAction(
       return {
         success: false,
         message: t("personType.reorderFailed"),
+      };
+    }
+  });
+}
+
+export async function fetchPersonTypePermissionsAction(
+  personTypeId: string,
+): Promise<
+  ServerActionResult<{
+    visibilityScope: PersonTypeVisibilityScope;
+    permissions: PersonTypePermissionItem[];
+  }>
+> {
+  return withAuth(async ({ team, user }) => {
+    const t = await getTranslations("Tagging.PersonLibrary");
+    try {
+      const parsedId = z.string().uuid().parse(personTypeId);
+      const access = await getPersonTypeAccessForUser({ team, user });
+      if (!access.isAdmin && !access.canManageType(parsedId)) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
+
+      const result = await getPersonTypePermissions({
+        teamId: team.id,
+        personTypeId: parsedId,
+      });
+
+      return {
+        success: true,
+        data: {
+          visibilityScope: result.visibilityScope,
+          permissions: result.permissions.map((perm) => ({
+            id: perm.id,
+            principalType: perm.principalType,
+            principalSlug: perm.principalSlug,
+            role: perm.role,
+          })),
+        },
+      };
+    } catch (error) {
+      console.error("Failed to fetch person type permissions:", error);
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : t("permissions.loadFailed"),
+      };
+    }
+  });
+}
+
+export async function savePersonTypePermissionsAction(input: {
+  personTypeId: string;
+  visibilityScope: PersonTypeVisibilityScope;
+  permissions: PersonTypePermissionInput[];
+}): Promise<
+  ServerActionResult<{
+    personTypeId: string;
+    visibilityScope: PersonTypeVisibilityScope;
+    permissions: PersonTypePermissionItem[];
+    permissionCount: number;
+  }>
+> {
+  return withAuth(async ({ team, user }) => {
+    const t = await getTranslations("Tagging.PersonLibrary");
+    try {
+      const parsed = z
+        .object({
+          personTypeId: z.string().uuid(),
+          visibilityScope: z.enum(["all", "restricted"]),
+          permissions: z
+            .array(
+              z.object({
+                principalType: z.enum(["user", "department", "group"]),
+                principalSlug: z.string().trim().min(1).max(128),
+                role: z.enum(["view", "manage"]),
+              }),
+            )
+            .max(500),
+        })
+        .parse(input);
+
+      const saved = await savePersonTypePermissions({
+        team,
+        user,
+        personTypeId: parsed.personTypeId,
+        visibilityScope: parsed.visibilityScope,
+        permissions: parsed.visibilityScope === "all" ? [] : parsed.permissions,
+      });
+
+      return {
+        success: true,
+        data: {
+          personTypeId: parsed.personTypeId,
+          visibilityScope: saved.visibilityScope,
+          permissions: saved.permissions.map((perm) => ({
+            id: perm.id,
+            principalType: perm.principalType,
+            principalSlug: perm.principalSlug,
+            role: perm.role,
+          })),
+          permissionCount: saved.permissions.length,
+        },
+      };
+    } catch (error) {
+      console.error("Failed to save person type permissions:", error);
+      if (error instanceof PersonTypePermissionError) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : t("permissions.saveFailed"),
+      };
+    }
+  });
+}
+
+export async function fetchPersonFolderSubGalleryRulesAction(): Promise<
+  ServerActionResult<{
+    rules: PersonFolderSubGalleryRuleItem[];
+    canEdit: boolean;
+  }>
+> {
+  return withAuth(async ({ team, user }) => {
+    const t = await getTranslations("Tagging.PersonLibrary");
+    try {
+      const [access, rules] = await Promise.all([
+        getPersonTypeAccessForUser({ team, user }),
+        getPersonFolderSubGalleryRules(team.id),
+      ]);
+
+      return {
+        success: true,
+        data: {
+          rules,
+          canEdit: access.isAdmin,
+        },
+      };
+    } catch (error) {
+      console.error("Failed to fetch sub-gallery folder rules:", error);
+      return {
+        success: false,
+        message: t("subGallery.loadFailed"),
+      };
+    }
+  });
+}
+
+export async function savePersonFolderSubGalleryRulesAction(
+  rules: PersonFolderSubGalleryRuleItem[],
+): Promise<ServerActionResult<{ rules: PersonFolderSubGalleryRuleItem[] }>> {
+  return withAuth(async ({ team, user }) => {
+    const t = await getTranslations("Tagging.PersonLibrary");
+    try {
+      const access = await getPersonTypeAccessForUser({ team, user });
+      if (!access.isAdmin) {
+        return {
+          success: false,
+          message: t("permissions.forbiddenAction"),
+        };
+      }
+
+      const ruleSchema = z.object({
+        id: z.string().trim().min(1).max(128),
+        folderId: z.string().trim().max(128).optional(),
+        folderSlug: z.string().trim().max(128).optional(),
+        folderName: z.string().trim().min(1).max(255),
+        folderPathPrefix: z.string().trim().max(500).optional(),
+        personTypeIds: z.array(z.string().uuid()).max(100),
+        enabled: z.boolean(),
+      });
+
+      const parsedRules = z.array(ruleSchema).max(200).parse(rules);
+      const saved = await savePersonFolderSubGalleryRules(
+        team.id,
+        parsedRules as PersonFolderSubGalleryRule[],
+      );
+
+      return {
+        success: true,
+        data: {
+          rules: saved,
+        },
+      };
+    } catch (error) {
+      console.error("Failed to save sub-gallery folder rules:", error);
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : t("subGallery.saveFailed"),
       };
     }
   });
