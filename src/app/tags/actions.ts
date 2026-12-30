@@ -19,7 +19,7 @@ import {
   TAG_LEVEL_EXCEEDED_MESSAGE,
 } from "@/lib/tagging/tag-level";
 import { importTagTreeSynchronously } from "@/musedam/tags/importTagTree";
-import { syncTagsFromMuseDAM } from "@/musedam/tags/syncFromMuseDAM";
+import { DeletedTagConflictError, syncTagsFromMuseDAM } from "@/musedam/tags/syncFromMuseDAM";
 import {
   syncTagsToMuseDAM,
   syncTagsToMuseDAMWithCurrentSystemAsBase,
@@ -137,12 +137,20 @@ export async function getTeamHasTags(): Promise<
 
 export async function fetchTeamTags(): Promise<
   ServerActionResult<{
+    syncBlocked: boolean;
     tags: (AssetTagTreeNode & { parent?: AssetTag | null })[];
   }>
 > {
   return withAuth(async ({ team, user }) => {
     const teamId = team.id;
-    await ensureTagMutationRecovered(team, user.id);
+    let syncBlocked = false;
+    try {
+      await ensureTagMutationRecovered(team, user.id);
+    } catch (error) {
+      if (!(error instanceof DeletedTagConflictError)) throw error;
+      // 只读展示本地活动标签。保留恢复标记，写入仍须通过完整恢复。
+      syncBlocked = true;
+    }
     const tags = await prisma.assetTag.findMany({
       where: {
         deletedAt: null,
@@ -163,7 +171,7 @@ export async function fetchTeamTags(): Promise<
 
     return {
       success: true,
-      data: { tags: tags as (AssetTagTreeNode & { parent?: AssetTag | null })[] },
+      data: { syncBlocked, tags: tags as (AssetTagTreeNode & { parent?: AssetTag | null })[] },
     };
   });
 }

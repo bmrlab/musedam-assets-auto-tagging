@@ -18,5 +18,5 @@ export default async function TagsPage() {
 
   const { tags } = result.data;
 
-  return <TagsClient initialTags={tags} />;
+  return <TagsClient initialTags={tags} syncBlocked={result.data.syncBlocked} />;
 }

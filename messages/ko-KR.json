@@ -283,6 +283,8 @@
     "sortFailed": "태그 정렬 실패",
     "sortSuccess": "태그 정렬 성공",
     "syncError": "동기화 중 오류가 발생했습니다",
+    "syncBlocked": "태그 삭제 상태가 MuseDAM과 다릅니다. 로컬 태그는 읽기 전용이며 최신 상태가 아닐 수 있습니다. 문제가 계속되면 관리자에게 문의하세요.",
+    "retrySync": "동기화 재시도",
     "syncFailed": "동기화 실패",
     "syncFromMuseDAM": "뮤즈댐에서 동기화",
     "syncSuccess": "MuseDAM에서 태그 동기화 성공",

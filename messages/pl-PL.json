@@ -54,6 +54,8 @@
     "confirmSync": "Potwierdź synchronizację",
     "syncing": "Synchronizowanie...",
     "syncSuccess": "Pomyślnie zsynchronizowano tagi z MuseDAM",
+    "syncBlocked": "Stan usunięcia tagów różni się od MuseDAM. Lokalne tagi są tylko do odczytu i mogą być nieaktualne. Jeśli problem się powtarza, skontaktuj się z administratorem.",
+    "retrySync": "Ponów synchronizację",
     "syncFailed": "Synchronizacja nie powiodła się",
     "syncError": "Wystąpił błąd podczas synchronizacji",
     "selectCreateMethod": "Proszę wybrać metodę tworzenia:",

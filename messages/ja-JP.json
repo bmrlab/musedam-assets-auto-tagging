@@ -283,6 +283,8 @@
     "sortFailed": "タグの並び替えに失敗しました",
     "sortSuccess": "タグの並び替えが完了しました",
     "syncError": "同期中にエラーが発生しました",
+    "syncBlocked": "タグの削除状態が MuseDAM と異なります。ローカルのタグは閲覧専用で、古い可能性があります。解決しない場合は管理者にお問い合わせください。",
+    "retrySync": "同期を再試行",
     "syncFailed": "同期失敗",
     "syncFromMuseDAM": "MuseDAM から同期",
     "syncSuccess": "MuseDAM からタグを同期しました",

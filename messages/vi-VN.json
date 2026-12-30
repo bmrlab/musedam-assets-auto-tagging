@@ -54,6 +54,8 @@
     "confirmSync": "Xác nhận đồng bộ",
     "syncing": "Đang đồng bộ...",
     "syncSuccess": "Đã đồng bộ thẻ từ MuseDAM thành công",
+    "syncBlocked": "Trạng thái xóa thẻ khác với MuseDAM. Thẻ cục bộ chỉ có thể xem và có thể đã cũ. Nếu sự cố tiếp diễn, hãy liên hệ quản trị viên.",
+    "retrySync": "Thử đồng bộ lại",
     "syncFailed": "Đồng bộ thất bại",
     "syncError": "Đã xảy ra lỗi khi đồng bộ",
     "selectCreateMethod": "Vui lòng chọn cách tạo:",

@@ -55,6 +55,8 @@
     "confirmSync": "确认",
     "syncing": "同步中...",
     "syncSuccess": "从 MuseDAM 同步标签成功",
+    "syncBlocked": "标签删除状态与主站不一致。当前仅可查看本地标签，内容可能已过期。若多次重试仍失败，请联系管理员。",
+    "retrySync": "重试同步",
     "syncFailed": "同步失败",
     "syncError": "同步时发生错误",
     "selectCreateMethod": "请选择创建方式:",

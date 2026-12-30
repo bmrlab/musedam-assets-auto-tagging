@@ -54,6 +54,8 @@
     "confirmSync": "Confirmer la synchronisation",
     "syncing": "Synchronisation...",
     "syncSuccess": "Synchronisation réussie depuis MuseDAM",
+    "syncBlocked": "L’état de suppression diffère de MuseDAM. Les tags locaux sont en lecture seule et peuvent être obsolètes. Si le problème persiste, contactez un administrateur.",
+    "retrySync": "Relancer la synchronisation",
     "syncFailed": "Échec de la synchronisation",
     "syncError": "Erreur lors de la synchronisation",
     "selectCreateMethod": "Veuillez choisir une méthode de création :",

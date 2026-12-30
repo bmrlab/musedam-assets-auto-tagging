@@ -1,6 +1,6 @@
-import "server-only";
-import { assertTagImportOwnership } from "@/lib/tagging/tag-import-lock";
 import { bumpTagConfigVersion } from "@/lib/tagging/tag-config-version";
+import { assertTagImportOwnership } from "@/lib/tagging/tag-import-lock";
+import "server-only";
 
 import { idToSlug, slugToId } from "@/lib/slug";
 import { retrieveTeamCredentials } from "@/musedam/apiKey";
@@ -10,6 +10,8 @@ import type { AssetTag, Prisma } from "@/prisma/client";
 import prisma from "@/prisma/prisma";
 import { randomUUID } from "node:crypto";
 import { MuseDAMID } from "../types";
+
+export class DeletedTagConflictError extends Error {}
 
 type MuseDAMTagTree = {
   id: MuseDAMID;
@@ -65,12 +67,7 @@ function readTagTree(value: unknown, slugs = new Set<string>()): SyncNode[] {
   });
 }
 
-/**
- * 按 MuseDAM ID 优先、同父级同名兜底匹配，保留已有 AssetTag 的 id、配置和关联。
- * 改名、移动也更新原行；只新增缺失标签、软删除 MuseDAM 中已不存在的标签。
- * 整次本地同步在事务中完成，不能因半途失败留下临时名称或不完整的标签树。
- */
-export async function syncTagsFromMuseDAM({ team }: { team: { id: number; slug: string } }) {
+async function fetchTagTree(team: { id: number; slug: string }) {
   const { apiKey } = await retrieveTeamCredentials({ team });
   const result = await requestMuseDAMAPI("/api/muse/query-tag-tree", {
     method: "POST",
@@ -79,6 +76,79 @@ export async function syncTagsFromMuseDAM({ team }: { team: { id: number; slug: 
     timeoutMs: MUSE_CALL_BUDGET_MS,
   });
   const nodes = readTagTree(result);
+  return { nodes, result };
+}
+
+/** 只读比对，不执行待恢复操作，也不返回标签配置或团队凭据。 */
+export async function inspectTagConflicts(team: { id: number; slug: string }) {
+  const { nodes } = await fetchTagTree(team);
+  const remote = new Map<string, string[]>();
+  function visit(tree: SyncNode[], parent: string[]) {
+    for (const node of tree) {
+      const path = [...parent, node.name];
+      remote.set(node.slug, path);
+      visit(node.children, path);
+    }
+  }
+  visit(nodes, []);
+  const [pending, tags] = await prisma.$transaction([
+    prisma.teamConfig.findUnique({
+      where: { teamId_key: { teamId: team.id, key: "tag-mutation-pending" } },
+      select: { updatedAt: true },
+    }),
+    prisma.assetTag.findMany({
+      where: { teamId: team.id, OR: [{ deletedAt: null }, { slug: { in: [...remote.keys()] } }] },
+      select: {
+        id: true,
+        slug: true,
+        parentId: true,
+        name: true,
+        level: true,
+        deletedAt: true,
+        createdAt: true,
+      },
+    }),
+  ]);
+  const byId = new Map(tags.map((tag) => [tag.id, tag]));
+  const active = tags.filter((tag) => !tag.deletedAt);
+  const activeSlugs = new Map(active.map((tag) => [tag.slug, tag.id]));
+  const conflicts = tags
+    .filter((tag) => tag.deletedAt && tag.slug && remote.has(tag.slug))
+    .map((tag) => {
+      const path = [tag.name];
+      let parentId = tag.parentId;
+      while (parentId && path.length < 16) {
+        const parent = byId.get(parentId);
+        if (!parent) break;
+        path.unshift(parent.name);
+        parentId = parent.parentId;
+      }
+      return {
+        ...tag,
+        path,
+        remotePath: remote.get(tag.slug!),
+        activeId: activeSlugs.get(tag.slug) ?? null,
+      };
+    });
+  return {
+    teamId: team.id,
+    teamSlug: team.slug,
+    pendingSince: pending?.updatedAt ?? null,
+    remoteCount: remote.size,
+    activeCount: active.length,
+    conflicts,
+    localOnly: active.filter((tag) => !tag.slug || !remote.has(tag.slug)).map((tag) => tag.id),
+    remoteOnly: [...remote.keys()].filter((slug) => !activeSlugs.has(slug)),
+  };
+}
+
+/**
+ * 按 MuseDAM ID 优先、同父级同名兜底匹配，保留已有 AssetTag 的 id、配置和关联。
+ * 改名、移动也更新原行；只新增缺失标签、软删除 MuseDAM 中已不存在的标签。
+ * 整次本地同步在事务中完成，不能因半途失败留下临时名称或不完整的标签树。
+ */
+export async function syncTagsFromMuseDAM({ team }: { team: { id: number; slug: string } }) {
+  const { nodes, result } = await fetchTagTree(team);
   const incomingSlugs = new Set<string>();
   const collectSlugs = (tree: SyncNode[]) => {
     for (const node of tree) {
@@ -92,10 +162,14 @@ export async function syncTagsFromMuseDAM({ team }: { team: { id: number; slug: 
     async (tx) => {
       await assertTagImportOwnership(tx);
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(${team.id}::int, 5521735::int)::text`;
-      const tombstones = await tx.assetTag.count({
+      const conflict = await tx.assetTag.findFirst({
+        select: { id: true, slug: true, deletedAt: true },
         where: { teamId: team.id, deletedAt: { not: null }, slug: { in: [...incomingSlugs] } },
       });
-      if (tombstones) throw new Error("MuseDAM 返回了已删除的标签，请等待主站同步完成后重试");
+      if (conflict) {
+        console.warn("Tag sync blocked by deleted tag", { teamId: team.id, ...conflict });
+        throw new DeletedTagConflictError("MuseDAM 返回了已删除的标签，请等待主站同步完成后重试");
+      }
       const existingTags = await tx.assetTag.findMany({
         where: { deletedAt: null, teamId: team.id },
       });

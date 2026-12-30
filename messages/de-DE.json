@@ -283,6 +283,8 @@
     "sortFailed": "Tags konnten nicht sortiert werden",
     "sortSuccess": "Tags erfolgreich sortiert",
     "syncError": "Fehler bei der Synchronisierung aufgetreten",
+    "syncBlocked": "Der Löschstatus weicht von MuseDAM ab. Lokale Tags sind schreibgeschützt und eventuell veraltet. Wenden Sie sich bei anhaltenden Problemen an die Administration.",
+    "retrySync": "Erneut synchronisieren",
     "syncFailed": "Synchronisation fehlgeschlagen",
     "syncFromMuseDAM": "Synchronisiert von MuseDAM",
     "syncSuccess": "Tags erfolgreich von MuseDAM synchronisiert",

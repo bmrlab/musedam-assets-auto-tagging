@@ -64,7 +64,7 @@ const mocks = vi.hoisted(() => {
       Object.assign(row, data);
       return row;
     }),
-    count: vi.fn(async () => 0),
+    findFirst: vi.fn(async (): Promise<Pick<Row, "id" | "slug" | "deletedAt"> | null> => null),
     updateMany: vi.fn(
       async ({
         where,
@@ -153,7 +153,7 @@ vi.mock("@/musedam/apiKey", () => ({
 vi.mock("@/musedam/lib", () => ({ requestMuseDAMAPI: mocks.requestMuseDAMAPI }));
 
 import { idToSlug } from "@/lib/slug";
-import { syncTagsFromMuseDAM } from "@/musedam/tags/syncFromMuseDAM";
+import { DeletedTagConflictError, syncTagsFromMuseDAM } from "@/musedam/tags/syncFromMuseDAM";
 import { MuseDAMID } from "@/musedam/types";
 
 const team = { id: 1, slug: idToSlug("team", MuseDAMID.from(77)) };
@@ -411,8 +411,11 @@ it("rejects stale remote snapshots containing a tombstoned slug", async () => {
   mocks.requestMuseDAMAPI.mockResolvedValue([
     { id: mid(1), name: "deleted", sort: 0, children: null },
   ]);
-  mocks.assetTag.count.mockResolvedValueOnce(1);
-  await expect(syncTagsFromMuseDAM({ team })).rejects.toThrow("已删除");
+  mocks.assetTag.findFirst.mockResolvedValueOnce({ id: 7, slug: "g/1", deletedAt: new Date() });
+  await expect(syncTagsFromMuseDAM({ team })).rejects.toThrow(DeletedTagConflictError);
+  expect(mocks.assetTag.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+    where: { teamId: team.id, deletedAt: { not: null }, slug: { in: ["g/1"] } },
+  }));
   expect(mocks.assetTag.createManyAndReturn).not.toHaveBeenCalled();
 });
 

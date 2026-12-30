@@ -55,6 +55,8 @@
     "confirmSync": "Confirm Sync",
     "syncing": "Syncing...",
     "syncSuccess": "Successfully synced tags from MuseDAM",
+    "syncBlocked": "Tag deletion status differs from MuseDAM. Local tags are read-only and may be outdated. Contact an administrator if this persists.",
+    "retrySync": "Retry sync",
     "syncFailed": "Sync failed",
     "syncError": "Error occurred during sync",
     "selectCreateMethod": "Please choose a creation method:",

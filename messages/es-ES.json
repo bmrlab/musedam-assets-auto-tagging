@@ -283,6 +283,8 @@
     "sortFailed": "No se pudieron ordenar las etiquetas",
     "sortSuccess": "Etiquetas ordenadas correctamente",
     "syncError": "Error al sincronizar",
+    "syncBlocked": "El estado de eliminación difiere de MuseDAM. Las etiquetas locales son de solo lectura y pueden estar desactualizadas. Si persiste, contacta al administrador.",
+    "retrySync": "Reintentar sincronización",
     "syncFailed": "Sincronización fallida",
     "syncFromMuseDAM": "Sincronizar desde MuseDAM",
     "syncSuccess": "Etiquetas sincronizadas correctamente desde MuseDAM",

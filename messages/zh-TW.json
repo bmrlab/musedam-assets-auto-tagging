@@ -283,6 +283,8 @@
     "sortFailed": "標籤排序失敗",
     "sortSuccess": "標籤排序成功",
     "syncError": "同步時發生錯誤",
+    "syncBlocked": "標籤刪除狀態與主站不一致。目前僅可查看本機標籤，內容可能已過期。若重試仍失敗，請聯絡管理員。",
+    "retrySync": "重試同步",
     "syncFailed": "同步失敗",
     "syncFromMuseDAM": "從 MuseDAM 同步",
     "syncSuccess": "從 MuseDAM 同步標籤成功",

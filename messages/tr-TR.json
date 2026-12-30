@@ -54,6 +54,8 @@
     "confirmSync": "Senkronizasyonu Onayla",
     "syncing": "Senkronize ediliyor...",
     "syncSuccess": "MuseDAM'dan etiketler başarıyla senkronize edildi",
+    "syncBlocked": "Etiket silme durumu MuseDAM ile uyuşmuyor. Yerel etiketler salt okunurdur ve güncel olmayabilir. Sorun sürerse yöneticiye başvurun.",
+    "retrySync": "Yeniden eşitle",
     "syncFailed": "Senkronizasyon başarısız",
     "syncError": "Senkronizasyon sırasında bir hata oluştu",
     "selectCreateMethod": "Lütfen bir oluşturma yöntemi seçin:",

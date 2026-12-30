@@ -283,6 +283,8 @@
     "sortFailed": "Falha ao classificar tags",
     "sortSuccess": "Tags classificadas com sucesso",
     "syncError": "Ocorreu um erro durante a sincronização",
+    "syncBlocked": "O status de exclusão difere do MuseDAM. As tags locais estão em modo somente leitura e podem estar desatualizadas. Se o problema persistir, contate o administrador.",
+    "retrySync": "Tentar sincronizar novamente",
     "syncFailed": "Sincronização falhou",
     "syncFromMuseDAM": "Sincronizar do MuseDAM",
     "syncSuccess": "Tags sincronizadas com sucesso do MuseDAM",

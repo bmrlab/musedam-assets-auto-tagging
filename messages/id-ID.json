@@ -54,6 +54,8 @@
     "confirmSync": "Konfirmasi Sinkronisasi",
     "syncing": "Menyinkronkan...",
     "syncSuccess": "Berhasil menyinkronkan tag dari MuseDAM",
+    "syncBlocked": "Status penghapusan tag berbeda dari MuseDAM. Tag lokal hanya dapat dibaca dan mungkin sudah usang. Hubungi admin jika masalah berlanjut.",
+    "retrySync": "Coba sinkronkan lagi",
     "syncFailed": "Sinkronisasi gagal",
     "syncError": "Terjadi kesalahan saat sinkronisasi",
     "selectCreateMethod": "Silakan pilih metode pembuatan:",

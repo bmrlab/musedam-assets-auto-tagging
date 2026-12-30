@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => {
   const markers = new Map<number, unknown>();
   return {
     markers,
+    readTags: vi.fn(async () => [{ id: 9 }]),
     recover: vi.fn(),
     lock: vi.fn(async (_t: number, _u: number, run: () => unknown) => run()),
     upsert: vi.fn(async ({ create }: { create: { teamId: number; value: unknown } }) =>
@@ -25,9 +26,19 @@ vi.mock("@/lib/tagging/tag-import-lock", () => ({
   runTagImportExclusive: mocks.lock,
   assertTagImportOwnership: vi.fn(),
 }));
-vi.mock("@/musedam/tags/syncFromMuseDAM", () => ({ syncTagsFromMuseDAM: mocks.recover }));
+vi.mock("@/musedam/tags/syncFromMuseDAM", () => ({
+  syncTagsFromMuseDAM: mocks.recover,
+  DeletedTagConflictError: class extends Error {},
+}));
+vi.mock("@/app/(auth)/withAuth", async () => ({
+  withAuth: (await import("@/app/tags/tagManagementAuth")).withTagManagementAuth,
+}));
+vi.mock("@/app/tags/generateTagTreeLLM", () => ({ executeGenerateTagTreeByLLM: vi.fn() }));
+vi.mock("@/musedam/tags/importTagTree", () => ({}));
+vi.mock("@/musedam/tags/syncToMuseDAM", () => ({}));
 vi.mock("@/prisma/prisma", () => ({
   default: {
+    assetTag: { findMany: mocks.readTags },
     $transaction: async (run: (tx: unknown) => unknown) =>
       run({ teamConfig: { upsert: mocks.upsert, deleteMany: mocks.remove } }),
     teamConfig: {
@@ -116,4 +127,32 @@ it("retains the intent if ownership is lost before clearing a successful operati
   expect(await withTagMutation(async () => ({ success: true, data: undefined }))).toMatchObject({ success: false });
   expect(mocks.markers.has(1)).toBe(true);
   expect(mocks.remove).not.toHaveBeenCalled();
+});
+
+it("shows only local active tags during a deletion conflict and keeps edits blocked until recovery", async () => {
+  const { fetchTeamTags } = await import("@/app/tags/actions");
+  const { DeletedTagConflictError } = await import("@/musedam/tags/syncFromMuseDAM");
+  mocks.markers.set(1, { pending: true });
+  mocks.recover.mockRejectedValue(new DeletedTagConflictError("conflict"));
+  expect(await fetchTeamTags()).toMatchObject({
+    success: true, data: { syncBlocked: true, tags: [{ id: 9 }] },
+  });
+  expect(mocks.readTags).toHaveBeenCalledWith(expect.objectContaining({
+    where: { teamId: 1, deletedAt: null, parentId: { equals: null } },
+  }));
+  const write = vi.fn();
+  expect(await withTagMutation(write)).toMatchObject({ success: false });
+  expect(write).not.toHaveBeenCalled();
+  expect(mocks.markers.has(1)).toBe(true);
+  mocks.recover.mockResolvedValue(undefined);
+  expect(await fetchTeamTags()).toMatchObject({ data: { syncBlocked: false } });
+  expect(mocks.markers.has(1)).toBe(false);
+});
+
+it("propagates other recovery failures without reading local tags", async () => {
+  const { fetchTeamTags } = await import("@/app/tags/actions");
+  mocks.markers.set(1, { pending: true });
+  mocks.recover.mockRejectedValue(new Error("offline"));
+  await expect(fetchTeamTags()).rejects.toThrow("offline");
+  expect(mocks.readTags).not.toHaveBeenCalled();
 });

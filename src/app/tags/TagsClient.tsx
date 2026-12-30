@@ -32,6 +32,7 @@ import { useSession } from "@/components/AuthProvider";
 
 interface TagsClientProps {
   initialTags: AssetTagTreeNode[];
+  syncBlocked: boolean;
 }
 
 const SMART_TAGS_ID = "-1";
@@ -161,7 +162,7 @@ function resolveSelection(
   return normalizeSelection(path);
 }
 
-function TagsClientInner({ initialTags }: TagsClientProps) {
+function TagsClientInner({ initialTags, syncBlocked: initialBlocked }: TagsClientProps) {
   const t = useTranslations("TagsPage");
   // const { editedTags, clearAllEdits, hasAnyEdits } = useTagEdit();
   const { editedTags } = useTagEdit();
@@ -186,7 +187,8 @@ function TagsClientInner({ initialTags }: TagsClientProps) {
 
   // 判断当前登录用户是否是 admin
   const isAdmin = session?.user?.isAdmin ?? false;
-  const canManageTags = useTagManagementPermission();
+  const [syncBlocked, setSyncBlocked] = useState(initialBlocked);
+  const canManageTags = useTagManagementPermission() && !syncBlocked;
   const { setting } = useEnterpriseTagSetting();
   const tagLevel = setting.tagLevel;
   const fourthLevelCount = useMemo(() => countTagsAtLevel(tagsTree, 4), [tagsTree]);
@@ -381,6 +383,7 @@ function TagsClientInner({ initialTags }: TagsClientProps) {
     try {
       const refreshResult = await fetchTeamTags();
       if (!refreshResult.success) throw new Error(refreshResult.message);
+      setSyncBlocked(refreshResult.data.syncBlocked);
       const newTree = convertToTagNodes(refreshResult.data.tags);
       setTagsTree(newTree);
       setOriginalTags(refreshResult.data.tags);
@@ -649,9 +652,10 @@ function TagsClientInner({ initialTags }: TagsClientProps) {
     setIsLoading(true);
     const refreshResult = await fetchTeamTags();
     if (refreshResult.success) {
+      setSyncBlocked(refreshResult.data.syncBlocked);
       const newTree = convertToTagNodes(refreshResult.data.tags);
       setTagsTree(newTree);
-      toast.success(t("TagsClient.tagCreatedSuccessfully"));
+      if (!refreshResult.data.syncBlocked) toast.success(t("TagsClient.tagCreatedSuccessfully"));
       setOriginalTags(refreshResult.data.tags);
 
       restoreSelection(newTree, selectedIds);
@@ -827,6 +831,14 @@ function TagsClientInner({ initialTags }: TagsClientProps) {
   return (
     // 横向滚动收敛在标签列区域内部；页面只保留一个兜底最小宽度
     <div className="h-dvh min-w-[48rem] overflow-x-auto scrollbar-thin flex flex-col items-stretch gap-4 p-4 bg-basic-1">
+      {syncBlocked && (
+        <div role="status" className="flex items-center justify-between gap-3 rounded-md border bg-background px-4 py-2 text-sm text-foreground">
+          <span>{t("syncBlocked")}</span>
+          <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
+            {t("retrySync")}
+          </Button>
+        </div>
+      )}
       {TagsHeaderMenu}
       <div className="flex-1 overflow-hidden flex flex-row items-stretch gap-4">
         {isSearching ? (
@@ -881,10 +893,10 @@ function TagsClientInner({ initialTags }: TagsClientProps) {
 }
 
 // 主组件，用 Provider 包裹
-export default function TagsClient({ initialTags }: TagsClientProps) {
+export default function TagsClient(props: TagsClientProps) {
   return (
     <TagEditProvider>
-      <TagsClientInner initialTags={initialTags} />
+      <TagsClientInner key={String(props.syncBlocked)} {...props} />
     </TagEditProvider>
   );
 }
