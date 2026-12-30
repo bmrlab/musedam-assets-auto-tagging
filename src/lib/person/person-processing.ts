@@ -1,5 +1,6 @@
 import "server-only";
 
+import { bufferToDataUrl } from "@/lib/brand/image";
 import { rootLogger } from "@/lib/logging";
 import { getCachedSignedS3ObjectUrl } from "@/lib/s3";
 import { fetchRemotePersonImageInput } from "@/lib/tagging/classification-image";
@@ -11,12 +12,17 @@ import { scheduleReferenceThumbnail } from "@/lib/tagging/reference-thumbnail";
 import prisma from "@/prisma/prisma";
 import { randomUUID } from "crypto";
 import pLimit from "p-limit";
+import sharp from "sharp";
 import { detectPersonFaces, generateFaceEmbedding } from "./face-api";
 import {
   deletePersonVectorPointsByPerson,
   setPersonVectorPayloadByPerson,
   upsertPersonVectorPoints,
 } from "./pgvector";
+
+const LOW_RES_FACE_MIN_EDGE = 480;
+const LOW_RES_FACE_PADDING_RATIO = 0.25;
+const LOW_RES_FACE_PADDING_BACKGROUND = { r: 245, g: 245, b: 245, alpha: 1 } as const;
 
 const PERSON_VECTOR_PROCESSING_CONCURRENCY = 8;
 const PERSON_FACE_PROCESSING_CONCURRENCY = 8;
@@ -102,6 +108,35 @@ function serializeProcessingError(error: unknown) {
   });
 }
 
+async function padLowResFaceReferenceIfNeeded(buffer: Buffer, fallbackDataUrl: string) {
+  try {
+    const metadata = await sharp(buffer).metadata();
+    const width = metadata.width ?? 0;
+    const height = metadata.height ?? 0;
+    if (width > 0 && height > 0 && Math.min(width, height) < LOW_RES_FACE_MIN_EDGE) {
+      const padX = Math.max(1, Math.round(width * LOW_RES_FACE_PADDING_RATIO));
+      const padY = Math.max(1, Math.round(height * LOW_RES_FACE_PADDING_RATIO));
+      const paddedBuffer = await sharp(buffer)
+        .extend({
+          top: padY,
+          bottom: padY,
+          left: padX,
+          right: padX,
+          background: LOW_RES_FACE_PADDING_BACKGROUND,
+        })
+        .jpeg({ quality: 95 })
+        .toBuffer();
+      return {
+        dataUrl: bufferToDataUrl(paddedBuffer, "image/jpeg"),
+        padded: true,
+      };
+    }
+  } catch {
+    return { dataUrl: fallbackDataUrl, padded: false };
+  }
+  return { dataUrl: fallbackDataUrl, padded: false };
+}
+
 export async function assertSingleFaceReferenceImage({
   objectKey,
   identifier,
@@ -111,8 +146,9 @@ export async function assertSingleFaceReferenceImage({
 }) {
   const { signedUrl } = getCachedSignedS3ObjectUrl({ objectKey });
   const imageInput = await fetchRemotePersonImageInput(signedUrl, "person face detection");
+  const prepared = await padLowResFaceReferenceIfNeeded(imageInput.buffer, imageInput.dataUrl);
   const detection = await detectPersonFaces({
-    imageBase64: imageInput.dataUrl,
+    imageBase64: prepared.dataUrl,
     includeEmbedding: false,
   });
 
@@ -127,6 +163,34 @@ export async function assertSingleFaceReferenceImage({
     signedUrl,
     face: detection.detections[0],
     imageInput,
+    detectionDataUrl: prepared.dataUrl,
+  };
+}
+
+export async function validateAndExtractSingleFaceEmbedding({
+  objectKey,
+  identifier,
+}: {
+  objectKey: string;
+  identifier?: string;
+}) {
+  const { signedUrl, face, imageInput, detectionDataUrl } = await assertSingleFaceReferenceImage({
+    objectKey,
+    identifier,
+  });
+  scheduleReferenceThumbnail(objectKey, imageInput.buffer);
+  const embedding = await generateFaceEmbedding({
+    imageBase64: detectionDataUrl,
+    face,
+  });
+  if (!embedding.embedding.dimension || embedding.embedding.vector.length === 0) {
+    throw createProcessingError(PERSON_PROCESSING_ERROR_CODES.generateEmbeddingFailed);
+  }
+  return {
+    signedUrl,
+    face,
+    imageInput,
+    embedding,
   };
 }
 
@@ -244,14 +308,9 @@ async function processAssetPersonReferenceVectorsNow({
     const embeddingResults = await Promise.all(
       person.images.map((image, index) =>
         personFaceProcessingLimit(async () => {
-          const { face, imageInput } = await assertSingleFaceReferenceImage({
+          const { embedding } = await validateAndExtractSingleFaceEmbedding({
             objectKey: image.objectKey,
             identifier: `image ${index + 1}`,
-          });
-          scheduleReferenceThumbnail(image.objectKey, imageInput.buffer);
-          const embedding = await generateFaceEmbedding({
-            imageBase64: imageInput.dataUrl,
-            face,
           });
 
           return {

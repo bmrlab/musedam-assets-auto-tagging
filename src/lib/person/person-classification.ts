@@ -68,6 +68,7 @@ export async function detectPersonFaceBoxes({
 export async function classifyPersonFaceEmbeddings({
   teamId,
   faces,
+  personTypeIds,
 }: {
   teamId: number;
   faces: Array<{
@@ -75,6 +76,7 @@ export async function classifyPersonFaceEmbeddings({
     box: PersonDetectionBox;
     embedding: number[];
   }>;
+  personTypeIds?: string[];
 }): Promise<PersonClassificationResult> {
   const classifyFace = pLimit(PERSON_FACE_QUERY_CONCURRENCY);
   const faceResults = await Promise.all(
@@ -86,6 +88,7 @@ export async function classifyPersonFaceEmbeddings({
           limit: PERSON_CANDIDATE_IDENTITY_LIMIT,
           candidateScoreFloor: PERSON_VECTOR_CANDIDATE_SCORE_FLOOR,
           supportingScoreThreshold: SUPPORTING_IMAGE_THRESHOLD,
+          personTypeIds,
         });
 
         const rankedByPerson = new Map<

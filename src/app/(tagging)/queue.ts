@@ -12,6 +12,11 @@ import "server-only";
 
 import { isTagTreeJob, processTagTreeQueueItem } from "@/app/tags/tagTreeQueue";
 import { isTagImportJob, processTagImportQueueItem } from "@/app/tags/tagImportJobs";
+import {
+  isPersonImportJob,
+  PERSON_IMPORT_JOB_KIND,
+  processPersonImportQueueItem,
+} from "@/lib/person/person-import-jobs";
 import { getFeatureThresholds } from "@/lib/tagging/feature-threshold-settings";
 import { rethresholdFeatures } from "@/lib/tagging/rethreshold-features";
 import { classifyAssetBrandRecommendation } from "@/lib/brand/tagging-brand-classification";
@@ -758,8 +763,13 @@ export async function processQueueItem({
             personRecommendationPromise = withFallback(
               classifyAssetPersonRecommendation({
                 teamId,
+                teamSlug: metadataTeam.slug,
                 imageUrl: thumbnailUrl,
                 detection: personDetection,
+                assetMaterializedPath: assetObject.materializedPath,
+                assetFolderIds: Array.isArray(assetExtra?.parentIds)
+                  ? assetExtra.parentIds.map((id) => String(id))
+                  : [],
               }),
               "classifyAssetPersonRecommendation",
             );
@@ -1356,12 +1366,14 @@ async function recoverStaleProcessingItems(): Promise<number> {
     SET "status" = 'failed', "endsAt" = now(), "updatedAt" = now(), "result" =
       CASE WHEN "extra"->>'jobKind' = 'tag-tree-import'
         THEN jsonb_build_object('success', false, 'message', '导入处理中断，结果可能已写入，请核对标签树后再发起新任务。')
+        WHEN "extra"->>'jobKind' = ${PERSON_IMPORT_JOB_KIND}
+        THEN COALESCE("result", '{}'::jsonb) || jsonb_build_object('message', '人物库批量导入处理中断，部分记录可能已写入，请核对后再发起新任务。')
         WHEN "extra"->>'featureRetryInPlace' = 'true'
         THEN COALESCE("result", '{}'::jsonb) || ${failedResult}::jsonb
         ELSE ${failedResult}::jsonb END
     WHERE "status" = 'processing'
       AND "updatedAt" < ${staleBefore}
-      AND ("extra"->>'jobKind' = 'tag-tree-import'
+      AND ("extra"->>'jobKind' IN ('tag-tree-import', ${PERSON_IMPORT_JOB_KIND})
         OR COALESCE(("extra" ->> 'interruptedAttempts')::int, 0) >= ${MAX_INTERRUPTED_RETRIES})
   `;
   const requeued = await prisma.$executeRaw`
@@ -1373,7 +1385,7 @@ async function recoverStaleProcessingItems(): Promise<number> {
           to_jsonb(COALESCE(("extra" ->> 'interruptedAttempts')::int, 0) + 1)
         )
     WHERE "status" = 'processing' AND "updatedAt" < ${staleBefore}
-      AND COALESCE("extra"->>'jobKind', '') <> 'tag-tree-import'
+      AND COALESCE("extra"->>'jobKind', '') NOT IN ('tag-tree-import', ${PERSON_IMPORT_JOB_KIND})
   `;
 
   if (failed > 0 || requeued > 0) {
@@ -1473,7 +1485,7 @@ async function tryClaimAndProcess(
   let releaseVideoSlot: (() => void) | undefined;
   const assetExtra = queueItem.assetObject?.extra as AssetObjectExtra | null;
   if (
-    !isTagTreeJob(queueItem) && !isTagImportJob(queueItem) &&
+    !isTagTreeJob(queueItem) && !isTagImportJob(queueItem) && !isPersonImportJob(queueItem) &&
     hasVideoFrameClassification(queueItem) &&
     isVideoAssetExtension(assetExtra?.extension)
   ) {
@@ -1554,7 +1566,9 @@ async function tryClaimAndProcess(
           assertOwned,
         },
         () =>
-          isTagImportJob(queueItem)
+          isPersonImportJob(queueItem)
+            ? processPersonImportQueueItem({ ...queueItem, status: "processing", startsAt, extra })
+            : isTagImportJob(queueItem)
             ? processTagImportQueueItem({ ...queueItem, status: "processing", startsAt, extra })
             : isTagTreeJob(queueItem)
             ? processTagTreeQueueItem({ ...queueItem, status: "processing", startsAt, extra })
