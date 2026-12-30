@@ -523,7 +523,7 @@ export async function batchCreateTags(
         message: error instanceof Error ? error.message : "批量创建标签失败",
       };
     }
-  });
+  }, { preserveMissing: addType === 2 });
 }
 
 // 保存单个标签的变更（支持 create、update、delete）

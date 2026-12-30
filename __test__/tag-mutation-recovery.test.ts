@@ -43,7 +43,7 @@ vi.mock("@/prisma/prisma", () => ({
       run({ teamConfig: { upsert: mocks.upsert, deleteMany: mocks.remove } }),
     teamConfig: {
       findUnique: async ({ where }: { where: { teamId_key: { teamId: number } } }) =>
-        mocks.markers.get(where.teamId_key.teamId) ?? null,
+        mocks.markers.has(where.teamId_key.teamId) ? { value: mocks.markers.get(where.teamId_key.teamId) } : null,
       upsert: mocks.upsert,
       deleteMany: mocks.remove,
     },
@@ -163,4 +163,13 @@ it("does not reconcile an unrelated tree after an atomic import pre-write reject
   expect(result).toEqual({ success: false, message: "duplicate" });
   expect(mocks.markers.size).toBe(0);
   expect(mocks.recover).not.toHaveBeenCalled();
+});
+
+it("keeps merge recovery non-destructive across a worker restart", async () => {
+  mocks.recover.mockRejectedValueOnce(new Error("offline"));
+  await withTagMutation(async () => ({ success: false, message: "timeout" }), { preserveMissing: true });
+  expect(mocks.markers.get(1)).toMatchObject({ preserveMissing: true });
+  await ensureTagMutationRecovered({ id: 1, slug: "t/11" }, 2);
+  expect(mocks.recover).toHaveBeenLastCalledWith({ team: { id: 1, slug: "t/11" }, preserveMissing: true });
+  expect(mocks.markers.size).toBe(0);
 });

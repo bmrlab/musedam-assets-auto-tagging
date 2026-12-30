@@ -155,7 +155,13 @@ export async function inspectTagConflicts(team: { id: number; slug: string }) {
  * 改名、移动也更新原行；只新增缺失标签、软删除 MuseDAM 中已不存在的标签。
  * 整次本地同步在事务中完成，不能因半途失败留下临时名称或不完整的标签树。
  */
-export async function syncTagsFromMuseDAM({ team }: { team: { id: number; slug: string } }) {
+export async function syncTagsFromMuseDAM({
+  team,
+  preserveMissing = false,
+}: {
+  team: { id: number; slug: string };
+  preserveMissing?: boolean;
+}) {
   const { nodes, result } = await fetchTagTree(team);
   const incomingSlugs = new Set<string>();
   let hasFourthLevel = false;
@@ -206,7 +212,7 @@ export async function syncTagsFromMuseDAM({ team }: { team: { id: number; slug: 
             if (
               candidate &&
               !keptIds.has(candidate.id) &&
-              (!candidate.slug || !incomingSlugs.has(candidate.slug))
+              (!candidate.slug || (!preserveMissing && !incomingSlugs.has(candidate.slug)))
             ) {
               existing = candidate;
             }
@@ -253,7 +259,7 @@ export async function syncTagsFromMuseDAM({ team }: { team: { id: number; slug: 
 
       // Soft-delete first so stale names stop competing with retained moves/renames.
       const staleIds = existingTags.filter((tag) => !keptIds.has(tag.id)).map((tag) => tag.id);
-      if (staleIds.length) {
+      if (!preserveMissing && staleIds.length) {
         await tx.assetTag.updateMany({
           where: { teamId: team.id, deletedAt: null, id: { in: staleIds } },
           data: { deletedAt: new Date() },

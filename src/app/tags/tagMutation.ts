@@ -18,9 +18,13 @@ export function isTagMutationActive(teamId: number) {
 
 async function recover(team: Team) {
   const where = { teamId_key: { teamId: team.id, key: KEY } };
-  if (!(await prisma.teamConfig.findUnique({ where }))) return;
+  const marker = await prisma.teamConfig.findUnique({ where });
+  if (!marker) return;
+  const value = marker.value;
+  const preserveMissing = value && typeof value === "object" && !Array.isArray(value) &&
+    value.preserveMissing === true;
   // 主站为标签身份、名称、顺序的权威源；已有同步器保留本地 ID、AI 配置及关联。
-  await syncTagsFromMuseDAM({ team });
+  await syncTagsFromMuseDAM(preserveMissing ? { team, preserveMissing: true } : { team });
   await clearPending(team);
 }
 
@@ -45,6 +49,7 @@ type AuthContext = Parameters<Parameters<typeof withTagManagementAuth>[0]>[0];
 
 export async function withTagMutation<T>(
   action: (context: AuthContext) => Promise<ServerActionResult<T>>,
+  options?: { preserveMissing: boolean },
 ): Promise<ServerActionResult<T>> {
   return withTagManagementAuth(async (context) => {
     const { team, user } = context;
@@ -55,10 +60,12 @@ export async function withTagMutation<T>(
           await recover(team);
           await prisma.$transaction(async (tx) => {
             await assertTagImportOwnership(tx);
+            // 合并导入不会删除节点。进程重启后也不能把主站未返回的标签判为删除。
+            const value = { pending: true, preserveMissing: options?.preserveMissing === true };
             await tx.teamConfig.upsert({
               where: { teamId_key: { teamId: team.id, key: KEY } },
-              create: { teamId: team.id, key: KEY, value: { pending: true } },
-              update: { value: { pending: true } },
+              create: { teamId: team.id, key: KEY, value },
+              update: { value },
             });
           });
           let result: ServerActionResult<T>;

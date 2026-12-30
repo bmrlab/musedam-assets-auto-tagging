@@ -168,6 +168,23 @@ describe("syncTagsFromMuseDAM", () => {
     mocks.requestMuseDAMAPI.mockReset();
   });
 
+  it("preserves missing branches and their configuration during merge recovery", async () => {
+    seed({ id: 10, name: "品牌", slug: slugOf(1), parentId: null, level: 1, sort: 0 });
+    seed({ id: 11, name: "子项", slug: slugOf(2), parentId: 10, level: 2, sort: 0, extra: { keywords: ["保留"] } });
+    mocks.requestMuseDAMAPI.mockResolvedValue([{ id: mid(3), name: "新增", sort: 1, children: null }]);
+    await syncTagsFromMuseDAM({ team, preserveMissing: true });
+    expect(mocks.rows.filter(row => !row.deletedAt)).toHaveLength(3);
+    expect(mocks.rows.find(row => row.id === 11)?.extra?.keywords).toEqual(["保留"]);
+    expect(mocks.assetTag.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("does not rebind an existing ID by name on a partial merge response", async () => {
+    seed({ id: 10, name: "品牌", slug: slugOf(1), parentId: null, level: 1, sort: 0 });
+    mocks.requestMuseDAMAPI.mockResolvedValue([{ id: mid(2), name: "品牌", sort: 1, children: null }]);
+    await expect(syncTagsFromMuseDAM({ team, preserveMissing: true })).rejects.toThrow();
+    expect(mocks.rows).toMatchObject([{ id: 10, slug: slugOf(1) }]);
+  });
+
   it("keeps ids of tags that exist on both sides, adds missing ones, deletes stale ones", async () => {
     // 本地：车型信息(10) > 品牌(11) > 小米汽车(12)；CMF属性(20) > 基础色系(21) > 蓝色系(22)
     seed({ id: 10, name: "车型信息", slug: slugOf(1), parentId: null, level: 1, sort: 5 });

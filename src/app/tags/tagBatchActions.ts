@@ -444,7 +444,7 @@ export async function importTagTreeAction(
         message: error instanceof Error ? error.message : t("importFailed"),
       };
     }
-  });
+  }, { preserveMissing: formData.get("importMode") !== "overwrite" });
 }
 
 /** 读取文件并校验其自身结构和字段；旧 ID 在标签树导入中不参与定位。 */
