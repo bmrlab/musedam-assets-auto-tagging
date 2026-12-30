@@ -6,6 +6,7 @@ import { idToSlug, slugToId } from "@/lib/slug";
 import { retrieveTeamCredentials } from "@/musedam/apiKey";
 import { MUSE_CALL_BUDGET_MS } from "@/musedam/budget";
 import { requestMuseDAMAPI } from "@/musedam/lib";
+import { schedulePushFeatureToMuseDAM } from "@/musedam/push-feature-to-musedam";
 import type { AssetTag, Prisma } from "@/prisma/client";
 import prisma from "@/prisma/prisma";
 import { randomUUID } from "node:crypto";
@@ -190,6 +191,8 @@ export async function syncTagsFromMuseDAM({
   };
   collectSlugs(nodes);
 
+  const affectedPersonIds = new Set<string>();
+
   await prisma.$transaction(
     async (tx) => {
       await assertTagImportOwnership(tx);
@@ -360,11 +363,96 @@ export async function syncTagsFromMuseDAM({
           if (pending.size > 0) throw new Error("新建标签未能回填");
         }
       }
+      if (changedPositions.size > 0) {
+        const refreshedTags = await tx.assetTag.findMany({
+          where: { teamId: team.id, deletedAt: null },
+          select: { id: true, name: true, parentId: true },
+        });
+        const tagById = new Map(refreshedTags.map((tag) => [tag.id, tag]));
+        const pathCache = new Map<number, string[]>();
+        const hasChangedAncestor = (tagId: number): boolean => {
+          let currentId: number | null = tagId;
+          let depth = 0;
+          while (currentId !== null && depth < 16) {
+            if (changedPositions.has(currentId)) return true;
+            currentId = tagById.get(currentId)?.parentId ?? null;
+            depth++;
+          }
+          return false;
+        };
+        const getPath = (tagId: number): string[] => {
+          const cached = pathCache.get(tagId);
+          if (cached) return cached;
+          const parts: string[] = [];
+          let currentId: number | null = tagId;
+          let depth = 0;
+          while (currentId !== null && depth < 16) {
+            const node = tagById.get(currentId);
+            if (!node) break;
+            parts.unshift(node.name);
+            currentId = node.parentId;
+            depth++;
+          }
+          pathCache.set(tagId, parts);
+          return parts;
+        };
+        const affectedTagIds = refreshedTags
+          .filter((tag) => hasChangedAncestor(tag.id))
+          .map((tag) => tag.id);
+
+        if (affectedTagIds.length > 0) {
+          const personTags = await tx.assetPersonTag.findMany({
+            where: {
+              assetTagId: { in: affectedTagIds },
+              assetPerson: { teamId: team.id },
+            },
+            select: { id: true, assetPersonId: true, assetTagId: true },
+          });
+          for (const personTag of personTags) {
+            if (!personTag.assetTagId) continue;
+            const nextPath = getPath(personTag.assetTagId);
+            await tx.assetPersonTag.update({
+              where: { id: personTag.id },
+              data: { tagPath: nextPath },
+            });
+            affectedPersonIds.add(personTag.assetPersonId);
+          }
+        }
+      }
+
       await bumpTagConfigVersion(tx, team.id);
       await assertTagImportOwnership(tx);
     },
     { timeout: 60000 },
   );
+
+  if (affectedPersonIds.size > 0) {
+    const persons = await prisma.assetPerson.findMany({
+      where: { teamId: team.id, id: { in: [...affectedPersonIds] } },
+      include: {
+        images: { orderBy: [{ sort: "asc" }, { id: "asc" }], take: 1 },
+        tags: {
+          where: { assetTagId: { not: null }, assetTag: { deletedAt: null } },
+          select: { assetTagId: true },
+        },
+      },
+    });
+    for (const person of persons) {
+      if (!person.personTypeId) continue;
+      schedulePushFeatureToMuseDAM({
+        team,
+        featureType: "person",
+        identifierId: person.id,
+        identifierName: person.name,
+        identifierTypeId: person.personTypeId,
+        identifierTypeName: person.personTypeName,
+        firstImageObjectKey: person.images[0]?.objectKey,
+        internalAssetTagIds: person.tags
+          .map((t) => t.assetTagId)
+          .filter((id): id is number => typeof id === "number"),
+      });
+    }
+  }
 
   return result as MuseDAMTagTree;
 }

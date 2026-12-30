@@ -576,7 +576,7 @@ export function getBrowserS3ObjectUploadUrl({
 export function signS3ObjectUploadUrl({
   objectKey,
   expiresInSeconds = 60 * 10,
-  acl = isClassificationVideoObjectKey(objectKey) ? "" : isTagImportObjectKey(objectKey) ? "private" : "public-read",
+  acl = isClassificationVideoObjectKey(objectKey) ? "" : isPrivateS3ObjectKey(objectKey) ? "private" : "public-read",
 }: SignS3ObjectUploadUrlOptions) {
   const { sendAclHeader } = getS3Config();
   return signS3Url({
@@ -599,8 +599,29 @@ export function buildTagImportObjectKey(teamId: number, uploadId: string, extens
   return buildStorageObjectKey(`tag-imports/${teamId}/${uploadId}.${extension}`);
 }
 
+export function buildPersonImportObjectKey(teamId: number, jobId: string, filename: string) {
+  const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 160) || "upload.bin";
+  return buildStorageObjectKey(`person-imports/team-${teamId}/${jobId}/${safeFilename}`);
+}
+
 function isTagImportObjectKey(objectKey: string) {
   return objectKey.startsWith(buildStorageObjectKey("tag-imports/"));
+}
+
+export function isPersonImportObjectKey(objectKey: string) {
+  return objectKey.startsWith(buildStorageObjectKey("person-imports/"));
+}
+
+export function isPrivateS3ObjectKey(objectKey: string) {
+  if (isTagImportObjectKey(objectKey) || isPersonImportObjectKey(objectKey)) {
+    return true;
+  }
+  if (process.env.PERSON_S3_PRIVATE_READ === "true") {
+    const base = normalizeS3Folder(process.env.S3_FOLDER);
+    const relative = base && objectKey.startsWith(`${base}/`) ? objectKey.slice(base.length + 1) : objectKey;
+    return /^teams-\d+-asset-persons-/.test(relative);
+  }
+  return false;
 }
 
 // 已规范化的 S3_FOLDER（无首尾斜杠）与 bucket，供迁移导入接口打日志/改写 objectKey 前缀
@@ -618,7 +639,7 @@ export async function uploadS3Object({ body, contentType, objectKey }: UploadS3O
     payloadHash,
     requestHeaders: {
       "Content-Type": contentType,
-      ...(sendAclHeader ? { "x-amz-acl": isTagImportObjectKey(objectKey) ? "private" : "public-read" } : {}),
+      ...(sendAclHeader ? { "x-amz-acl": isPrivateS3ObjectKey(objectKey) ? "private" : "public-read" } : {}),
     },
     url,
   });

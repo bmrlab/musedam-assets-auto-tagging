@@ -460,17 +460,34 @@ enum AssetPersonProcessStatus {
 }
 
 model AssetPersonType {
-  id     String @id @default(uuid()) @db.Uuid
-  teamId Int
-  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  id              String @id @default(uuid()) @db.Uuid
+  teamId          Int
+  team            Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
-  name String @db.VarChar(100)
-  sort Int    @default(0)
+  name            String @db.VarChar(100)
+  sort            Int    @default(0)
+  visibilityScope String @default("all") @db.VarChar(20)
 
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
 
-  persons AssetPerson[]
+  persons     AssetPerson[]
+  permissions AssetPersonTypePermission[]
+}
+
+model AssetPersonTypePermission {
+  id            String          @id @default(uuid()) @db.Uuid
+  personTypeId  String          @db.Uuid
+  personType    AssetPersonType @relation(fields: [personTypeId], references: [id], onDelete: Cascade)
+  principalType String          @db.VarChar(20)
+  principalSlug String          @db.VarChar(128)
+  role          String          @default("manage") @db.VarChar(20)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([personTypeId, principalType, principalSlug])
+  @@index([personTypeId])
 }
 
 model AssetPerson {
@@ -479,6 +496,7 @@ model AssetPerson {
   team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
   slug            String                   @unique @default(cuid()) @db.VarChar(64)
+  externalId      String?                  @db.VarChar(128)
   name            String                   @db.VarChar(255)
   personTypeId    String?                  @db.Uuid
   personType      AssetPersonType?         @relation(fields: [personTypeId], references: [id], onDelete: SetNull)
@@ -609,6 +627,7 @@ model PersonVector {
   updatedAt          DateTime  @updatedAt @db.Timestamptz(6)
 
   @@index([teamId, status, enabled])
+  @@index([teamId, personTypeId, status, enabled])
   @@index([assetPersonId])
 }
 

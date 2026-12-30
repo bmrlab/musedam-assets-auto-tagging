@@ -1,9 +1,35 @@
 import type { LibraryListPage } from "../components/library-list-query";
 
+export type PersonTypeVisibilityScope = "all" | "restricted";
+export type PersonTypePrincipalType = "user" | "department" | "group";
+export type PersonTypePermissionRole = "view" | "manage";
+
+export type PersonTypePermissionItem = {
+  id?: string;
+  principalType: PersonTypePrincipalType;
+  principalSlug: string;
+  principalName?: string;
+  avatarUrl?: string;
+  role: PersonTypePermissionRole;
+};
+
 export type PersonTypeItem = {
   id: string;
   name: string;
   sort: number;
+  visibilityScope: PersonTypeVisibilityScope;
+  permissionCount: number;
+  canManage: boolean;
+};
+
+export type PersonFolderSubGalleryRuleItem = {
+  id: string;
+  folderId?: string;
+  folderSlug?: string;
+  folderName: string;
+  folderPathPrefix?: string;
+  personTypeIds: string[];
+  enabled: boolean;
 };
 
 export type PersonTagTreeNode = {
@@ -25,7 +51,6 @@ export type PersonImageItem = {
   objectKey: string;
   signedUrl: string;
   signedUrlExpiresAt: number;
-  /** 长边 256 的缩略图（列表小图用）；缩略图还没生成时加载会失败，前端退回原图 */
   thumbnailUrl?: string;
   thumbnailUrlExpiresAt?: number;
   mimeType: string;
@@ -36,6 +61,7 @@ export type PersonImageItem = {
 export type PersonItem = {
   id: string;
   slug: string;
+  externalId: string | null;
   name: string;
   personTypeId: string | null;
   personTypeName: string;
@@ -46,6 +72,7 @@ export type PersonItem = {
   notes: string;
   createdAt: Date;
   updatedAt: Date;
+  canManage: boolean;
   images: PersonImageItem[];
   tags: PersonTagItem[];
 };
@@ -54,13 +81,14 @@ export type PersonLibraryPageData = {
   persons: PersonItem[];
   personTypes: PersonTypeItem[];
   tags: PersonTagTreeNode[];
+  isAdmin: boolean;
 };
 
-/** 列表页首屏数据；list 为默认筛选下的第一页。 */
 export type PersonLibraryInitialData = {
   list: LibraryListPage<PersonItem>;
   personTypes: PersonTypeItem[];
   tags: PersonTagTreeNode[];
+  isAdmin: boolean;
 };
 
 export type PersonBatchImportFailure = {
@@ -74,6 +102,8 @@ export type PersonBatchImportResult = {
   personTypes: PersonTypeItem[];
   tagTree?: PersonTagTreeNode[];
   missingTagPaths?: string[];
+  createdCount?: number;
+  updatedCount?: number;
   successCount: number;
   failedCount: number;
   skippedCount: number;

@@ -10,6 +10,7 @@
   "scripts": {
     "postinstall": "prisma generate",
     "dev": "next dev --turbopack",
+    "dev:portless": "PORTLESS_STATE_DIR=\"$HOME/.portless-auto-tagging\" PORTLESS_PORT=1359 PORTLESS_HTTPS=0 PORTLESS_TLD=test.tezign.com PORTLESS_SYNC_HOSTS=0 PORTLESS_LAN=0 portless musedam-auto-tagging next dev --turbopack --hostname 127.0.0.1",
     "build": "next build",
     "build:test": "next build",
     "start": "next start",

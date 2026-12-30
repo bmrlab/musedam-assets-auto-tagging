@@ -32,6 +32,7 @@ declare module "@/prisma/client" {
     /** 原始像素宽/高（来自 MuseDAM assets-by-ids 原样落库），用于画幅比例确定性打标；旧数据可能缺失 */
     width: number;
     height: number;
+    parentIds: Array<string | number>;
   }>;
 
   export type AssetTagExtra = Partial<{

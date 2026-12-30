@@ -7,6 +7,7 @@ import {
   PersonTopMatch,
 } from "@/lib/person/person-classification";
 import { isAcceptedPersonFace } from "@/lib/person/person-match-policy";
+import { resolveSubGalleryPersonTypeIds } from "@/lib/person/person-sub-gallery";
 import {
   ClassificationRemoteImageInput,
   fetchRemotePersonImageInput,
@@ -106,9 +107,11 @@ export async function detectAssetPersonFaces({
 async function buildPersonRecommendationFromDetection({
   teamId,
   detection,
+  personTypeIds,
 }: {
   teamId: number;
   detection: PersonFaceDetectionForClassification;
+  personTypeIds?: string[];
 }): Promise<TaggingPersonRecommendation> {
   const faces = detection.detections
     .map((box: PersonDetectionBox, detectionIndex: number) =>
@@ -143,6 +146,7 @@ async function buildPersonRecommendationFromDetection({
   const result = await classifyPersonFaceEmbeddings({
     teamId,
     faces,
+    personTypeIds,
   });
 
   const faceMap = new Map(result.faces.map((face) => [face.detectionIndex, face]));
@@ -183,22 +187,45 @@ async function buildPersonRecommendationFromDetection({
 export async function classifyAssetPersonRecommendation({
   imageUrl,
   teamId,
+  teamSlug,
   imageInput: providedImageInput,
   detection: providedDetection,
+  personTypeIds: providedPersonTypeIds,
+  assetMaterializedPath,
+  assetFolderIds,
 }: {
   teamId: number;
+  teamSlug?: string;
   imageUrl?: string | null;
   imageInput?: ClassificationRemoteImageInput | null;
-  /** Precomputed detection; skips a second face-detection call when provided. */
   detection?: PersonFaceDetectionForClassification | null;
+  personTypeIds?: string[];
+  assetMaterializedPath?: string | null;
+  assetFolderIds?: Array<string | number>;
 }): Promise<TaggingPersonRecommendation | null> {
   if (!providedDetection && !providedImageInput && !imageUrl) {
     return null;
   }
 
-  // 空库守卫：没有任何可用的人脸向量时直接返回
+  const resolvedPersonTypeIds =
+    providedPersonTypeIds !== undefined
+      ? providedPersonTypeIds
+      : assetMaterializedPath || (assetFolderIds && assetFolderIds.length > 0)
+        ? await resolveSubGalleryPersonTypeIds({
+            team: { id: teamId, slug: teamSlug },
+            folderIds: assetFolderIds,
+            materializedPath: assetMaterializedPath,
+          })
+        : undefined;
+
+  const scopedTypeIds = resolvedPersonTypeIds?.filter(Boolean) ?? [];
   const referenceCount = await prisma.personVector.count({
-    where: { teamId, enabled: true, status: "completed" },
+    where: {
+      teamId,
+      enabled: true,
+      status: "completed",
+      ...(scopedTypeIds.length > 0 ? { personTypeId: { in: scopedTypeIds } } : {}),
+    },
   });
   if (referenceCount === 0) {
     return null;
@@ -215,5 +242,9 @@ export async function classifyAssetPersonRecommendation({
     return null;
   }
 
-  return buildPersonRecommendationFromDetection({ teamId, detection });
+  return buildPersonRecommendationFromDetection({
+    teamId,
+    detection,
+    personTypeIds: scopedTypeIds.length > 0 ? scopedTypeIds : undefined,
+  });
 }

@@ -24,6 +24,7 @@ import {
   ChevronLeft,
   GripVertical,
   Loader2,
+  Lock,
   Plus,
   Settings,
   X,
@@ -53,6 +54,7 @@ type PersonTypeSelectProps = {
   value: string | null;
   types: PersonTypeItem[];
   usedTypeIds?: string[];
+  canCreateAndReorder?: boolean;
   onChange: (typeId: string | null) => void;
   onTypesChange: (types: PersonTypeItem[]) => void;
   onTypeRenamed?: (typeId: string, name: string) => void;
@@ -65,9 +67,9 @@ type PersonTypeSelectProps = {
   triggerClassName?: string;
 };
 
-
 function SortableTypeRow({
   type,
+  canReorder,
   editingTypeId,
   editingName,
   onEditingNameChange,
@@ -78,6 +80,7 @@ function SortableTypeRow({
   disabled,
 }: {
   type: PersonTypeItem;
+  canReorder: boolean;
   editingTypeId: string | null;
   editingName: string;
   onEditingNameChange: (name: string) => void;
@@ -89,6 +92,7 @@ function SortableTypeRow({
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: type.id,
+    disabled: !canReorder,
   });
 
   const style = {
@@ -103,21 +107,22 @@ function SortableTypeRow({
       ref={setNodeRef}
       style={style}
       className={cn(
-        "group flex h-8 items-center rounded-[6px] px-[10px] py-2 transition-colors",
-        isEditing ? "gap-2" : "gap-2",
+        "group flex h-8 items-center gap-2 rounded-[6px] px-[10px] py-2 transition-colors",
         isDragging && "bg-primary-1 shadow-sm",
         !isDragging && "hover:bg-primary-1",
       )}
     >
-      <button
-        type="button"
-        className="cursor-grab text-basic-5 active:cursor-grabbing"
-        {...attributes}
-        {...listeners}
-        disabled={disabled || isEditing}
-      >
-        <GripVertical className="size-[14px]" />
-      </button>
+      {canReorder ? (
+        <button
+          type="button"
+          className="cursor-grab text-basic-5 active:cursor-grabbing"
+          {...attributes}
+          {...listeners}
+          disabled={disabled || isEditing}
+        >
+          <GripVertical className="size-[14px]" />
+        </button>
+      ) : null}
 
       {isEditing ? (
         <>
@@ -160,31 +165,36 @@ function SortableTypeRow({
         </>
       ) : (
         <>
-          <span className="flex-1 truncate text-[14px] leading-[22px] font-normal text-basic-8">
-            {type.name}
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[14px] leading-[22px] font-normal text-basic-8">
+            <span className="truncate">{type.name}</span>
+            {type.visibilityScope === "restricted" ? (
+              <Lock className="size-3 shrink-0 text-primary-6" />
+            ) : null}
           </span>
-          <div className="ml-2 flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => onStartEdit(type)}
-              className="h-4 w-4 p-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-            >
-              <span
-                aria-hidden="true"
-                className="block h-4 w-4 bg-basic-5 [mask-image:url('/Icon/Edit.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain]"
-              />
-            </button>
-            <button
-              type="button"
-              onClick={() => onDelete(type)}
-              className="h-4 w-4 p-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-            >
-              <span
-                aria-hidden="true"
-                className="block h-4 w-4 bg-danger-6 [mask-image:url('/Icon/Delete.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:100%_100%]"
-              />
-            </button>
-          </div>
+          {type.canManage ? (
+            <div className="ml-2 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onStartEdit(type)}
+                className="h-4 w-4 p-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              >
+                <span
+                  aria-hidden="true"
+                  className="block h-4 w-4 bg-basic-5 [mask-image:url('/Icon/Edit.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain]"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => onDelete(type)}
+                className="h-4 w-4 p-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              >
+                <span
+                  aria-hidden="true"
+                  className="block h-4 w-4 bg-danger-6 [mask-image:url('/Icon/Delete.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:100%_100%]"
+                />
+              </button>
+            </div>
+          ) : null}
         </>
       )}
     </div>
@@ -195,6 +205,7 @@ export default function PersonTypeSelect({
   value,
   types,
   usedTypeIds = [],
+  canCreateAndReorder = true,
   onChange,
   onTypesChange,
   onTypeRenamed,
@@ -243,9 +254,16 @@ export default function PersonTypeSelect({
   const selectedType =
     types.find((type) => type.id === value) ??
     (fallbackType && fallbackType.id === value
-      ? { ...fallbackType, sort: types.length + 1 }
+      ? {
+          ...fallbackType,
+          sort: types.length + 1,
+          visibilityScope: "all" as const,
+          permissionCount: 0,
+          canManage: true,
+        }
       : null);
   const canSubmitNewType = newTypeName.trim().length > 0;
+  const hasAnyManageableType = types.some((type) => type.canManage);
 
   async function handleCreateType() {
     const nextName = newTypeName.trim();
@@ -320,6 +338,7 @@ export default function PersonTypeSelect({
   }
 
   function handleDragEnd(event: DragEndEvent) {
+    if (!canCreateAndReorder) return;
     const { active, over } = event;
 
     if (!over || active.id === over.id) {
@@ -351,29 +370,32 @@ export default function PersonTypeSelect({
   }
 
   return (
-    <div className="relative w-[350px]" ref={containerRef}>
+    <div className="relative w-full" ref={containerRef}>
       <button
         type="button"
         disabled={disabled}
         onClick={() => setOpen((current) => !current)}
         className={cn(
-          "flex h-12 w-[350px] items-center justify-between rounded-[6px] border border-basic-4 bg-background px-4 text-left text-sm transition-all",
+          "flex h-12 w-full items-center justify-between rounded-[6px] border border-basic-4 bg-background px-4 text-left text-sm transition-all",
           triggerClassName,
           "hover:border-primary-5",
           open && "border-primary-5 shadow-[0_0_0_2px_rgba(51,102,255,0.2)]",
           disabled && "cursor-not-allowed opacity-50",
         )}
       >
-        <span className={cn(!selectedType && "text-basic-5")}>
-          {selectedType?.name ?? t("placeholder")}
+        <span className={cn("flex min-w-0 items-center gap-1.5", !selectedType && "text-basic-5")}>
+          <span className="truncate">{selectedType?.name ?? t("placeholder")}</span>
+          {selectedType?.visibilityScope === "restricted" ? (
+            <Lock className="size-3 shrink-0 text-primary-6" />
+          ) : null}
         </span>
         <ChevronDown
-          className={cn("size-4 text-basic-5 transition-transform", open && "rotate-180")}
+          className={cn("size-4 shrink-0 text-basic-5 transition-transform", open && "rotate-180")}
         />
       </button>
 
       {open ? (
-        <div className="absolute top-full left-0 z-50 mt-2 w-[350px] rounded-[6px] border border-basic-3 bg-background p-1 shadow-[0_12px_32px_rgba(31,35,41,0.12)]">
+        <div className="absolute top-full left-0 z-50 mt-2 w-full rounded-[6px] border border-basic-3 bg-background p-1 shadow-[0_12px_32px_rgba(31,35,41,0.12)]">
           {mode === "manage" ? (
             <div className="space-y-1">
               <div className="flex h-[37px] items-center border-b border-basic-3 px-3 py-2">
@@ -408,6 +430,7 @@ export default function PersonTypeSelect({
                         <SortableTypeRow
                           key={type.id}
                           type={type}
+                          canReorder={canCreateAndReorder}
                           editingTypeId={editingTypeId}
                           editingName={editingName}
                           onEditingNameChange={setEditingName}
@@ -429,67 +452,69 @@ export default function PersonTypeSelect({
                 </DndContext>
               </div>
 
-              {isCreating ? (
-                <div className="flex h-12 items-center gap-2 border-t px-3 py-2">
-                  <Input
-                    value={newTypeName}
-                    onChange={(event) => setNewTypeName(event.target.value)}
-                    placeholder={t("newTypePlaceholder")}
-                    className="h-8 px-3 py-0 focus-visible:border-primary-5 focus-visible:ring-0 focus-visible:ring-offset-0"
-                    autoFocus
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        handleCreateType();
-                      }
-                    }}
-                  />
-                  <div className="flex items-center gap-1">
-                    <Button
-                      type="button"
-                      size="icon"
-                      onClick={handleCreateType}
-                      disabled={isPending || !canSubmitNewType}
-                      className="size-7 bg-primary-6 text-white hover:bg-primary-7"
-                    >
-                      {isPending ? (
-                        <Loader2 className="size-4 animate-spin" />
-                      ) : (
-                        <Check className="size-4" />
-                      )}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="outline"
-                      className="size-7"
-                      onClick={() => {
-                        setIsCreating(false);
-                        setNewTypeName("");
+              {canCreateAndReorder ? (
+                isCreating ? (
+                  <div className="flex h-12 items-center gap-2 border-t px-3 py-2">
+                    <Input
+                      value={newTypeName}
+                      onChange={(event) => setNewTypeName(event.target.value)}
+                      placeholder={t("newTypePlaceholder")}
+                      className="h-8 px-3 py-0 focus-visible:border-primary-5 focus-visible:ring-0 focus-visible:ring-offset-0"
+                      autoFocus
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          handleCreateType();
+                        }
                       }}
-                      disabled={isPending}
-                    >
-                      <X className="size-4" />
-                    </Button>
+                    />
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        size="icon"
+                        onClick={handleCreateType}
+                        disabled={isPending || !canSubmitNewType}
+                        className="size-7 bg-primary-6 text-white hover:bg-primary-7"
+                      >
+                        {isPending ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Check className="size-4" />
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
+                        className="size-7"
+                        onClick={() => {
+                          setIsCreating(false);
+                          setNewTypeName("");
+                        }}
+                        disabled={isPending}
+                      >
+                        <X className="size-4" />
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <div className="h-px w-full bg-basic-3" />
-                  <div className="flex h-9 items-center px-3 py-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsCreating(true)}
-                      className="inline-flex h-5 items-center gap-[6px] text-primary-6 transition-colors hover:text-primary-7"
-                    >
-                      <Plus className="h-[14px] w-[14px] text-primary-6" />
-                      <span className="text-[14px] leading-5 font-medium text-primary-6">
-                        {t("create")}
-                      </span>
-                    </button>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="h-px w-full bg-basic-3" />
+                    <div className="flex h-9 items-center px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsCreating(true)}
+                        className="inline-flex h-5 items-center gap-[6px] text-primary-6 transition-colors hover:text-primary-7"
+                      >
+                        <Plus className="h-[14px] w-[14px] text-primary-6" />
+                        <span className="text-[14px] leading-5 font-medium text-primary-6">
+                          {t("create")}
+                        </span>
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                )
+              ) : null}
             </div>
           ) : (
             <div className="space-y-1">
@@ -508,8 +533,11 @@ export default function PersonTypeSelect({
                         value === type.id && "bg-primary-1",
                       )}
                     >
-                      <span className="min-w-0 flex-1 truncate text-[14px] leading-[22px] font-normal text-basic-8">
-                        {type.name}
+                      <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[14px] leading-[22px] font-normal text-basic-8">
+                        <span className="truncate">{type.name}</span>
+                        {type.visibilityScope === "restricted" ? (
+                          <Lock className="size-3 shrink-0 text-primary-6" />
+                        ) : null}
                       </span>
                       {value === type.id ? (
                         <Check className="ml-auto h-[14px] w-[14px] shrink-0 text-primary-6" />
@@ -519,77 +547,85 @@ export default function PersonTypeSelect({
                 </div>
               </div>
 
-              {isCreating ? (
-                <div className="flex h-12 items-center gap-2 border-t px-3 py-2">
-                  <Input
-                    value={newTypeName}
-                    onChange={(event) => setNewTypeName(event.target.value)}
-                    placeholder={t("newTypePlaceholder")}
-                    className="h-8 px-3 py-0 focus-visible:border-primary-5 focus-visible:ring-0 focus-visible:ring-offset-0"
-                    autoFocus
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        handleCreateType();
-                      }
-                    }}
-                  />
-                  <div className="flex items-center gap-1">
-                    <Button
-                      type="button"
-                      size="icon"
-                      onClick={handleCreateType}
-                      disabled={isPending || !canSubmitNewType}
-                      className="size-7 bg-primary-6 text-white hover:bg-primary-7"
-                    >
-                      {isPending ? (
-                        <Loader2 className="size-4 animate-spin" />
-                      ) : (
-                        <Check className="size-4" />
-                      )}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="outline"
-                      className="size-7"
-                      onClick={() => {
-                        setIsCreating(false);
-                        setNewTypeName("");
+              {canCreateAndReorder || hasAnyManageableType ? (
+                isCreating ? (
+                  <div className="flex h-12 items-center gap-2 border-t px-3 py-2">
+                    <Input
+                      value={newTypeName}
+                      onChange={(event) => setNewTypeName(event.target.value)}
+                      placeholder={t("newTypePlaceholder")}
+                      className="h-8 px-3 py-0 focus-visible:border-primary-5 focus-visible:ring-0 focus-visible:ring-offset-0"
+                      autoFocus
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          handleCreateType();
+                        }
                       }}
-                      disabled={isPending}
-                    >
-                      <X className="size-4" />
-                    </Button>
+                    />
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        size="icon"
+                        onClick={handleCreateType}
+                        disabled={isPending || !canSubmitNewType}
+                        className="size-7 bg-primary-6 text-white hover:bg-primary-7"
+                      >
+                        {isPending ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Check className="size-4" />
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
+                        className="size-7"
+                        onClick={() => {
+                          setIsCreating(false);
+                          setNewTypeName("");
+                        }}
+                        disabled={isPending}
+                      >
+                        <X className="size-4" />
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <div className="h-px w-full bg-basic-3" />
-                  <div className="flex h-9 items-center justify-between px-3 py-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsCreating(true)}
-                      className="inline-flex h-5 items-center gap-[6px] text-primary-6 transition-colors hover:text-primary-7"
-                    >
-                      <Plus className="h-[14px] w-[14px] text-primary-6" />
-                      <span className="text-[14px] leading-5 font-medium text-primary-6">
-                        {t("create")}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMode("manage")}
-                      className="inline-flex h-4 items-center gap-1 text-basic-5 transition-colors hover:text-basic-6"
-                    >
-                      <Settings className="h-[12px] w-[12px] text-basic-5" />
-                      <span className="text-[12px] leading-4 font-medium text-basic-5">
-                        {t("manageTitle")}
-                      </span>
-                    </button>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="h-px w-full bg-basic-3" />
+                    <div className="flex h-9 items-center justify-between px-3 py-2">
+                      {canCreateAndReorder ? (
+                        <button
+                          type="button"
+                          onClick={() => setIsCreating(true)}
+                          className="inline-flex h-5 items-center gap-[6px] text-primary-6 transition-colors hover:text-primary-7"
+                        >
+                          <Plus className="h-[14px] w-[14px] text-primary-6" />
+                          <span className="text-[14px] leading-5 font-medium text-primary-6">
+                            {t("create")}
+                          </span>
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      {hasAnyManageableType ? (
+                        <button
+                          type="button"
+                          onClick={() => setMode("manage")}
+                          className="inline-flex h-4 items-center gap-1 text-basic-5 transition-colors hover:text-basic-6"
+                        >
+                          <Settings className="h-[12px] w-[12px] text-basic-5" />
+                          <span className="text-[12px] leading-4 font-medium text-basic-5">
+                            {t("manageTitle")}
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              )}
+                )
+              ) : null}
             </div>
           )}
         </div>
