@@ -1,3 +1,4 @@
+import { TagImportRejectedError } from "@/musedam/tags/importRejected";
 import "server-only";
 
 import type { ServerActionResult } from "@/lib/serverAction";
@@ -64,7 +65,9 @@ export async function withTagMutation<T>(
           try {
             result = await action(context);
           } catch (error) {
-            await recover(team);
+            // 原子导入明确在写入前拒绝。文件导入的前置改名如有发生，已在两端提交。
+            if (error instanceof TagImportRejectedError) await clearPending(team);
+            else await recover(team);
             throw error;
           }
           const partialFailure =

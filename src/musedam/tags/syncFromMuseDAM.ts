@@ -83,14 +83,16 @@ async function fetchTagTree(team: { id: number; slug: string }) {
 export async function inspectTagConflicts(team: { id: number; slug: string }) {
   const { nodes } = await fetchTagTree(team);
   const remote = new Map<string, string[]>();
-  function visit(tree: SyncNode[], parent: string[]) {
+  const remoteParents = new Map<string, string | null>();
+  function visit(tree: SyncNode[], parent: string[], parentSlug: string | null) {
     for (const node of tree) {
       const path = [...parent, node.name];
       remote.set(node.slug, path);
-      visit(node.children, path);
+      remoteParents.set(node.slug, parentSlug);
+      visit(node.children, path, node.slug);
     }
   }
-  visit(nodes, []);
+  visit(nodes, [], null);
   const [pending, tags] = await prisma.$transaction([
     prisma.teamConfig.findUnique({
       where: { teamId_key: { teamId: team.id, key: "tag-mutation-pending" } },
@@ -117,15 +119,21 @@ export async function inspectTagConflicts(team: { id: number; slug: string }) {
     .map((tag) => {
       const path = [tag.name];
       let parentId = tag.parentId;
+      let expectedParent = remoteParents.get(tag.slug!);
+      let sameAncestors = true;
       while (parentId && path.length < 16) {
         const parent = byId.get(parentId);
         if (!parent) break;
+        if (parent.deletedAt || !parent.slug || parent.slug !== expectedParent)
+          sameAncestors = false;
+        expectedParent = parent.slug ? remoteParents.get(parent.slug) : undefined;
         path.unshift(parent.name);
         parentId = parent.parentId;
       }
       return {
         ...tag,
         path,
+        sameAncestors: sameAncestors && parentId === null && expectedParent === null,
         remotePath: remote.get(tag.slug!),
         activeId: activeSlugs.get(tag.slug) ?? null,
       };
@@ -150,10 +158,12 @@ export async function inspectTagConflicts(team: { id: number; slug: string }) {
 export async function syncTagsFromMuseDAM({ team }: { team: { id: number; slug: string } }) {
   const { nodes, result } = await fetchTagTree(team);
   const incomingSlugs = new Set<string>();
-  const collectSlugs = (tree: SyncNode[]) => {
+  let hasFourthLevel = false;
+  const collectSlugs = (tree: SyncNode[], depth = 1) => {
     for (const node of tree) {
       incomingSlugs.add(node.slug);
-      collectSlugs(node.children);
+      if (depth === 4) hasFourthLevel = true;
+      collectSlugs(node.children, depth + 1);
     }
   };
   collectSlugs(nodes);
@@ -223,6 +233,23 @@ export async function syncTagsFromMuseDAM({ team }: { team: { id: number; slug: 
           )
           .map((item) => item.existing!.id),
       );
+
+      // 主站按团队层级裁剪响应。未返回任何四级时，不能推断仍在原位的三级节点下的叶子已删除。
+      if (!hasFourthLevel) {
+        const retainedParents = new Set(
+          plan
+            .filter(
+              ({ existing, node, level }) =>
+                level === 3 && existing?.level === 3 && existing.slug === node.slug,
+            )
+            .map(({ id }) => id),
+        );
+        for (const tag of existingTags) {
+          if (tag.level === 4 && tag.parentId != null && retainedParents.has(tag.parentId)) {
+            keptIds.add(tag.id);
+          }
+        }
+      }
 
       // Soft-delete first so stale names stop competing with retained moves/renames.
       const staleIds = existingTags.filter((tag) => !keptIds.has(tag.id)).map((tag) => tag.id);

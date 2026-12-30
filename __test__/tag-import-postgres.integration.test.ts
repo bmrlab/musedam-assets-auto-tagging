@@ -7,6 +7,8 @@ import {
   TagImportBusyError,
 } from "@/lib/tagging/tag-import-lock";
 import { importTagTreeSynchronously } from "@/musedam/tags/importTagTree";
+import { restoreHiddenTags } from "@/musedam/tags/restoreHiddenTags";
+import { syncTagsFromMuseDAM } from "@/musedam/tags/syncFromMuseDAM";
 import type { PrismaClient } from "@/prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
@@ -92,6 +94,72 @@ describe.skipIf(!testUrl)("real PostgreSQL tag import regression", () => {
   });
   afterAll(async () => {
     await state.client?.$disconnect();
+  });
+
+  it("keeps hidden leaves, repairs only verified conflicts and rolls back on a changed marker", async () => {
+    const team = { id: 1, slug: "t/11" };
+    const names = ["root", "group", "parent", "leaf"];
+    const tree = (depth: number): unknown[] =>
+      depth > 4
+        ? []
+        : [
+            {
+              id: String(depth),
+              name: names[depth - 1],
+              sort: 0,
+              children: tree(depth + 1),
+            },
+          ];
+    const full = tree(1);
+    const hidden = JSON.parse(JSON.stringify(full));
+    hidden[0].children[0].children[0].children = [];
+    state.request.mockResolvedValueOnce(full).mockResolvedValueOnce(hidden).mockResolvedValue(full);
+    await syncTagsFromMuseDAM({ team });
+    await syncTagsFromMuseDAM({ team });
+    const leaf = await db().assetTag.findFirstOrThrow({ where: { level: 4 } });
+    expect(leaf.deletedAt).toBeNull();
+    const deletedAt = new Date("2026-01-01T00:00:00.000Z");
+    await db().assetTag.update({
+      where: { id: leaf.id },
+      data: { deletedAt, extra: { keep: true } },
+    });
+    await db().assetTag.create({ data: { teamId: 1, name: "local only" } });
+    const requestId = "tag-tree-00000000-0000-0000-0000-000000000001";
+    const marker = await db().teamConfig.create({
+      data: { teamId: 1, key: "tag-mutation-pending", value: { pending: true } },
+    });
+    const receipt = await db().teamConfig.create({
+      data: { teamId: 1, key: "tag-tree-import:x", value: { requestId, state: "pending" } },
+    });
+    const input = {
+      teamId: 1,
+      teamSlug: team.slug,
+      ids: [leaf.id],
+      pendingSince: marker.updatedAt.toISOString(),
+      rejectedRequestId: requestId,
+      deletedAt: deletedAt.toISOString(),
+    };
+    await expect(restoreHiddenTags(team, 1, { ...input, ids: [999] })).rejects.toThrow("changed");
+    await expect(restoreHiddenTags(team, 1, { ...input, teamId: 2 })).rejects.toThrow("Team");
+    await expect(
+      restoreHiddenTags(team, 1, { ...input, rejectedRequestId: requestId + "2" }),
+    ).rejects.toThrow("Unmatched");
+    await db().assetTag.create({
+      data: { teamId: 1, name: "leaf", level: 4, parentId: leaf.parentId },
+    });
+    await expect(restoreHiddenTags(team, 1, input)).rejects.toThrow();
+    expect(
+      (await db().teamConfig.findUniqueOrThrow({ where: { id: receipt.id } })).value,
+    ).toMatchObject({ state: "pending" });
+    await db().assetTag.deleteMany({ where: { name: "leaf", slug: null } });
+    await expect(restoreHiddenTags(team, 1, input)).resolves.toBe(1);
+    expect(await db().assetTag.findUnique({ where: { id: leaf.id } })).toMatchObject({
+      deletedAt: null,
+      extra: { keep: true },
+    });
+    expect(await db().assetTag.count({ where: { deletedAt: null } })).toBe(5);
+    expect(await db().teamConfig.findUnique({ where: { id: marker.id } })).toBeNull();
+    await expect(restoreHiddenTags(team, 1, input)).rejects.toThrow("changed");
   });
 
   it("executes the production advisory-lock SQL and merges configuration with a committed version", async () => {

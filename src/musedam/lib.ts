@@ -1,5 +1,6 @@
 import { assertQueueExecutionOwned, getQueueExecution, queueAbortSignal } from "@/lib/tagging/queue-execution";
 import { getTagImportSignal } from "@/lib/tagging/tag-import-runtime";
+import { TagImportRejectedError } from "@/musedam/tags/importRejected";
 import "server-only";
 import { MUSE_TIMEOUT_MESSAGE } from "./budget";
 
@@ -103,6 +104,10 @@ export async function requestMuseDAMAPI<T = unknown>(
   const result = await response.json();
 
   if (result["code"] + "" !== "0") {
+    if (apiPath === "/api/muse/import-tag-tree" &&
+        result.message === "业务处理失败，已有标签存在同父级同名数据，请先修复后导入") {
+      throw new TagImportRejectedError(result.message);
+    }
     const errorMsg = `MuseDAM API request failed ${curlCommand}, status code: ${response.status}, message: ${result["message"]}`;
     throw new Error(errorMsg);
   }

@@ -156,3 +156,11 @@ it("propagates other recovery failures without reading local tags", async () => 
   await expect(fetchTeamTags()).rejects.toThrow("offline");
   expect(mocks.readTags).not.toHaveBeenCalled();
 });
+
+it("does not reconcile an unrelated tree after an atomic import pre-write rejection", async () => {
+  const { TagImportRejectedError } = await import("@/musedam/tags/importRejected");
+  const result = await withTagMutation(async () => { throw new TagImportRejectedError("duplicate"); });
+  expect(result).toEqual({ success: false, message: "duplicate" });
+  expect(mocks.markers.size).toBe(0);
+  expect(mocks.recover).not.toHaveBeenCalled();
+});

@@ -1,4 +1,6 @@
 "use server";
+import { TagImportRejectedError } from "@/musedam/tags/importRejected";
+
 import { withTagMutation } from "./tagMutation";
 
 import { withAuth } from "@/app/(auth)/withAuth";
@@ -435,6 +437,7 @@ export async function importTagTreeAction(
           code: "busy",
           message: t("memberImportInProgress", { name: error.memberName }),
         };
+      if (error instanceof TagImportRejectedError) throw error;
       console.error("Failed to import tag tree:", error);
       return {
         success: false,

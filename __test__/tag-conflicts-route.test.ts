@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { GET } from "@/app/api/tags/conflicts/route";
+import { GET, POST } from "@/app/api/tags/conflicts/route";
 import { expect, it, vi } from "vitest";
 
 const { auth, inspect } = vi.hoisted(() => ({ auth: vi.fn(), inspect: vi.fn() }));
@@ -9,6 +9,10 @@ vi.mock("@/app/(auth)/requestAuth", () => ({
 }));
 vi.mock("@/lib/admin", () => ({ isAdminUserSlug: (slug: string) => slug === "u/1" }));
 vi.mock("@/musedam/tags/syncFromMuseDAM", () => ({ inspectTagConflicts: inspect }));
+vi.mock("server-only", () => ({}));
+vi.mock("@/app/tags/tagManagementAuth", () => ({ withTagManagementAuth: vi.fn() }));
+vi.mock("@/prisma/prisma", () => ({ default: {} }));
+vi.mock("@/lib/tagging/tag-import-lock", () => ({}));
 const url = "https://localhost/api/tags/conflicts?teamId=999";
 const req = new Request(url, { headers: { "x-auth-token": "test" } });
 
@@ -16,6 +20,7 @@ it("requires explicit authentication and app admin access", async () => {
   expect((await GET(new Request(url))).status).toBe(401);
   auth.mockResolvedValue({ user: { slug: "u/2" }, team: { id: 1 } });
   expect((await GET(req)).status).toBe(403);
+  expect((await POST(req)).status).toBe(403);
   expect(inspect).not.toHaveBeenCalled();
 });
 

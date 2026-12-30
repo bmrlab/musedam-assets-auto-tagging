@@ -1,4 +1,6 @@
 "use server";
+import { TagImportRejectedError } from "@/musedam/tags/importRejected";
+
 import { softDeleteTagSubtree } from "@/lib/tagging/soft-delete-tags";
 import { deleteTagAndDescendants } from "./delete-tag";
 
@@ -514,6 +516,7 @@ export async function batchCreateTags(
       );
       return { success: true, data: stats };
     } catch (error) {
+      if (error instanceof TagImportRejectedError) throw error;
       console.error("Batch create tags error:", error);
       return {
         success: false,
